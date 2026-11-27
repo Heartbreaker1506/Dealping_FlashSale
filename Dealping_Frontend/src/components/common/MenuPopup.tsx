@@ -49,7 +49,7 @@ export function MenuPopup({
             onNavigate("wishlist")
             onClose()
           }}
-          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all cursor-pointer active:scale-98 ${
+          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all duration-150 cursor-pointer active:scale-95 ${
             currentView === "wishlist" ? "active-wishlist font-bold" : ""
           }`}
         >
@@ -62,7 +62,7 @@ export function MenuPopup({
             onNavigate("price_chart")
             onClose()
           }}
-          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all cursor-pointer active:scale-98 ${
+          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all duration-150 cursor-pointer active:scale-95 ${
             currentView === "price_chart" ? "active-price-chart font-bold" : ""
           }`}
         >
@@ -75,7 +75,7 @@ export function MenuPopup({
             onNavigate("account")
             onClose()
           }}
-          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all cursor-pointer active:scale-98 ${
+          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all duration-150 cursor-pointer active:scale-95 ${
             currentView === "account" ? "active-account font-bold" : ""
           }`}
         >
@@ -90,7 +90,7 @@ export function MenuPopup({
             onNavigate("main")
             onClose()
           }}
-          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all cursor-pointer active:scale-98 ${
+          className={`menu-item flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all duration-150 cursor-pointer active:scale-95 ${
             currentView === "main" ? "active-main font-bold" : ""
           }`}
         >
@@ -106,7 +106,7 @@ export function MenuPopup({
               onClick={() => {
                 onToggleTheme()
               }}
-              className="menu-item flex items-center justify-between px-3 py-2.5 rounded-xl transition-all cursor-pointer active:scale-98"
+              className="menu-item flex items-center justify-between px-3 py-2.5 rounded-xl transition-all duration-150 cursor-pointer active:scale-95"
             >
               <div className="flex items-center space-x-3">
                 {isDark ? (
@@ -132,7 +132,7 @@ export function MenuPopup({
               onClose()
               onRestartTutorial()
             }}
-            className="menu-item flex items-center space-x-3 px-3 py-2 rounded-xl transition-all cursor-pointer active:scale-98"
+            className="menu-item flex items-center space-x-3 px-3 py-2 rounded-xl transition-all duration-150 cursor-pointer active:scale-95"
           >
             <HelpCircle className="w-4 h-4 shrink-0" />
             <span className="text-xs">Hướng dẫn sử dụng (3 bước)</span>
@@ -147,7 +147,7 @@ export function MenuPopup({
             onNavigate("feedback")
             onClose()
           }}
-          className={`menu-feedback flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all cursor-pointer text-left w-full active:scale-98 ${
+          className={`menu-feedback flex items-center space-x-3 px-3 py-2.5 rounded-xl transition-all duration-150 cursor-pointer text-left w-full active:scale-95 ${
             currentView === "feedback" ? "bg-amber-500/20 text-amber-300 font-bold" : ""
           }`}
         >

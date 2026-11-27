@@ -24,13 +24,13 @@ export function OnboardingView({
       </div>
 
       {/* Soft overlay */}
-      <div className="absolute inset-0 bg-slate-900/35 dark:bg-black/50 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-slate-900/35 dark:bg-[#0B0F17]/75 backdrop-blur-md" />
 
       {/* iOS-style notification permission dialog */}
       <div className="absolute inset-0 flex items-center justify-center px-8 z-10">
-        <div className="w-full max-w-sm onboarding-dialog bg-white/95 dark:bg-[#1a1f36]/95 backdrop-blur-sm rounded-[28px] overflow-hidden shadow-2xl border border-slate-200/80 dark:border-white/20">
+        <div className="w-full max-w-sm onboarding-dialog bg-white/95 dark:bg-[#0B0F17]/95 backdrop-blur-xl rounded-[28px] overflow-hidden shadow-2xl dark:shadow-[0_0_50px_rgba(139,92,246,0.3)] border border-slate-200/80 dark:border-[#8B5CF6]/35">
           <div className="pt-6 pb-3 flex flex-col items-center text-center px-5">
-            <div className="w-16 h-16 rounded-[20px] overflow-hidden mb-3 shadow-lg ring-2 ring-purple-500/40 bg-[#0f172a] flex items-center justify-center">
+            <div className="w-16 h-16 rounded-[20px] overflow-hidden mb-3 shadow-lg ring-2 ring-[#8B5CF6]/55 bg-[#0B0F17] flex items-center justify-center">
               <img
                 src={DEALPING_LOGO_URI}
                 alt="DealPing Logo"
@@ -42,7 +42,7 @@ export function OnboardingView({
               bạn thông báo
             </p>
             <p className="text-[10.5px] text-slate-600 dark:text-slate-300 leading-relaxed">
-              Thông báo bao gồm cảnh báo <b className="text-slate-800 dark:text-white">giá sập</b>, âm thanh và biểu tượng
+              Thông báo bao gồm cảnh báo <b className="text-slate-800 dark:text-[#10B981]">giá sập</b>, âm thanh và biểu tượng
               huy hiệu. Chúng tôi chỉ ping khi sàn giảm xuống mức giá bạn muốn.
             </p>
           </div>
@@ -52,13 +52,13 @@ export function OnboardingView({
           <div className="flex">
             <button
               onClick={onDenyNotification}
-              className="flex-1 py-3.5 text-[14px] font-medium text-slate-500 dark:text-slate-300 border-r border-slate-200 dark:border-white/15 active:bg-slate-100 dark:active:bg-white/10 transition cursor-pointer"
+              className="flex-1 py-3.5 text-[14px] font-medium text-slate-500 dark:text-slate-300 border-r border-slate-200 dark:border-white/15 active:bg-slate-100 dark:active:bg-white/10 active:scale-95 transition-all duration-150 cursor-pointer"
             >
               Không cho phép
             </button>
             <button
               onClick={onAllowNotification}
-              className="flex-1 py-3.5 text-[14px] font-bold text-blue-600 dark:text-blue-400 active:bg-slate-100 dark:active:bg-white/10 transition cursor-pointer"
+              className="flex-1 py-3.5 text-[14px] font-bold text-[#8B5CF6] dark:text-[#10B981] active:bg-slate-100 dark:active:bg-white/10 active:scale-95 transition-all duration-150 cursor-pointer"
             >
               Cho phép
             </button>

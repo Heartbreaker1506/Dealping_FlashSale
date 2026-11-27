@@ -24,6 +24,7 @@ export interface SlotItemState {
   lastChecked: string
   status: string
   advice: string
+  priceHistory?: { labels: string[]; price: number[] } | null
 }
 
 const createInitialSlotState = (defaultName = ""): SlotItemState => ({
@@ -48,6 +49,7 @@ const createInitialSlotState = (defaultName = ""): SlotItemState => ({
   lastChecked: "5 phút trước",
   status: "Đang rình giá",
   advice: "Giá vẫn neo cao, khuyên chưa nên mua vội",
+  priceHistory: null,
 })
 
 export function useTrackingSlots(
@@ -120,16 +122,40 @@ export function useTrackingSlots(
 
         if (items[0]) {
           setSlot1((prev) => mapItemToSlot(items[0], "Món 1 đang theo dõi", prev))
+          const id1 = urlParserService.extractShopeeItemId(items[0].shopeeUrl || items[0].productUrl || items[0].url || "")
+          if (id1) {
+            trackingApiService.fetchPriceHistory(id1).then((hist) => {
+              if (hist?.labels?.length && hist?.price?.length) {
+                setSlot1((prev) => ({ ...prev, priceHistory: hist }))
+              }
+            })
+          }
         }
 
         if (items[1]) {
           setSlot2((prev) => mapItemToSlot(items[1], "Món 2 đang theo dõi", prev))
           setSlot2BubbleUnlocked(true)
+          const id2 = urlParserService.extractShopeeItemId(items[1].shopeeUrl || items[1].productUrl || items[1].url || "")
+          if (id2) {
+            trackingApiService.fetchPriceHistory(id2).then((hist) => {
+              if (hist?.labels?.length && hist?.price?.length) {
+                setSlot2((prev) => ({ ...prev, priceHistory: hist }))
+              }
+            })
+          }
         }
 
         if (items[2]) {
           setSlot3((prev) => mapItemToSlot(items[2], "Món 3 đang theo dõi", prev))
           setSlot3Unlocked(true)
+          const id3 = urlParserService.extractShopeeItemId(items[2].shopeeUrl || items[2].productUrl || items[2].url || "")
+          if (id3) {
+            trackingApiService.fetchPriceHistory(id3).then((hist) => {
+              if (hist?.labels?.length && hist?.price?.length) {
+                setSlot3((prev) => ({ ...prev, priceHistory: hist }))
+              }
+            })
+          }
         }
       }
     }
@@ -201,6 +227,15 @@ export function useTrackingSlots(
               // Hễ có detectedPrice mới trả về là tự động cập nhật lại voucherPrice, basePrice và Nấc 1, Nấc 2 ngay trên màn hình!
               const idMatch = currentInput.match(/-i\.(\d+)\.(\d+)/) || currentInput.match(/\/product\/(\d+)\/(\d+)/)
               const resolvedItemId = data.itemId || (idMatch ? idMatch[2] : null)
+
+              // Tải song song lịch sử giá 90 ngày làm bằng chứng giá gốc
+              if (resolvedItemId) {
+                trackingApiService.fetchPriceHistory(String(resolvedItemId)).then((hist) => {
+                  if (isSubscribed && hist?.labels?.length > 0 && hist?.price?.length > 0) {
+                    setSlot((prev) => (prev.input === currentInput ? { ...prev, priceHistory: hist } : prev))
+                  }
+                })
+              }
 
               if ((data.voucherPending || !initialVoucher) && resolvedItemId) {
                 const pollVoucher = async () => {

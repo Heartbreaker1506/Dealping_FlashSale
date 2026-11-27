@@ -1,50 +1,170 @@
 @import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
 
-body, html {
+body,
+html {
   font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 @keyframes apple-mesh-spin {
-  0% { transform: translate(0, 0) scale(1) rotate(0deg); }
-  33% { transform: translate(35px, -45px) scale(1.2) rotate(120deg); }
-  66% { transform: translate(-30px, 35px) scale(0.85) rotate(240deg); }
-  100% { transform: translate(0, 0) scale(1) rotate(360deg); }
+  0% {
+    transform: translate(0, 0) scale(1) rotate(0deg);
+  }
+
+  33% {
+    transform: translate(35px, -45px) scale(1.2) rotate(120deg);
+  }
+
+  66% {
+    transform: translate(-30px, 35px) scale(0.85) rotate(240deg);
+  }
+
+  100% {
+    transform: translate(0, 0) scale(1) rotate(360deg);
+  }
 }
+
+@property --beam-angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes beam-rotate {
+  to {
+    --beam-angle: 360deg;
+  }
+}
+
+.border-beam-mask {
+  padding: 1.5px;
+  animation: beam-rotate 4.8s linear infinite;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+.obsidian-grid-bg {
+  background-image:
+    radial-gradient(rgba(139, 92, 246, 0.16) 1px, transparent 1px),
+    radial-gradient(rgba(16, 185, 129, 0.1) 1px, transparent 1px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 @keyframes apple-mesh-drift {
-  0% { transform: translate(0, 0) scale(1.1) rotate(0deg); }
-  50% { transform: translate(-40px, -30px) scale(0.9) rotate(-180deg); }
-  100% { transform: translate(0, 0) scale(1.1) rotate(-360deg); }
+  0% {
+    transform: translate(0, 0) scale(1.1) rotate(0deg);
+  }
+
+  50% {
+    transform: translate(-40px, -30px) scale(0.9) rotate(-180deg);
+  }
+
+  100% {
+    transform: translate(0, 0) scale(1.1) rotate(-360deg);
+  }
 }
+
 @keyframes gradient-shift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
+  0% {
+    background-position: 0% 50%;
+  }
+
+  50% {
+    background-position: 100% 50%;
+  }
+
+  100% {
+    background-position: 0% 50%;
+  }
 }
+
 @keyframes radar-bubble-drift {
-  0% { transform: translateY(20px) translateX(0) scale(0.65); opacity: 0; }
-  15% { opacity: 0.95; }
-  50% { transform: translateY(-75px) translateX(12px) scale(1.02); opacity: 0.95; }
-  75% { opacity: 0.85; }
-  90% { opacity: 0.4; }
-  100% { transform: translateY(-180px) translateX(-10px) scale(0.5); opacity: 0; }
+  0% {
+    transform: translateY(20px) translateX(0) scale(0.65);
+    opacity: 0;
+  }
+
+  15% {
+    opacity: 0.95;
+  }
+
+  50% {
+    transform: translateY(-75px) translateX(12px) scale(1.02);
+    opacity: 0.95;
+  }
+
+  75% {
+    opacity: 0.85;
+  }
+
+  90% {
+    opacity: 0.4;
+  }
+
+  100% {
+    transform: translateY(-180px) translateX(-10px) scale(0.5);
+    opacity: 0;
+  }
 }
+
 @keyframes pop-sparkle {
-  0% { transform: scale(1); opacity: 1; }
-  40% { transform: scale(1.7); opacity: 0.9; filter: brightness(1.8) drop-shadow(0 0 8px rgba(236,72,153,0.8)); }
-  100% { transform: scale(0); opacity: 0; }
+  0% {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  40% {
+    transform: scale(1.7);
+    opacity: 0.9;
+    filter: brightness(1.8) drop-shadow(0 0 8px rgba(236, 72, 153, 0.8));
+  }
+
+  100% {
+    transform: scale(0);
+    opacity: 0;
+  }
 }
+
 @keyframes slide-down-new-slot {
-  0% { opacity: 0; transform: translateY(-30px) scale(0.92); }
-  60% { transform: translateY(6px) scale(1.02); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
+  0% {
+    opacity: 0;
+    transform: translateY(-30px) scale(0.92);
+  }
+
+  60% {
+    transform: translateY(6px) scale(1.02);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
+
 @keyframes radar-sweep {
-  0% { transform: rotate(0deg); }
-  100% { transform: rotate(360deg); }
+  0% {
+    transform: rotate(0deg);
+  }
+
+  100% {
+    transform: rotate(360deg);
+  }
 }
+
 .animate-radar-sweep {
   animation: radar-sweep 5s linear infinite;
 }
@@ -65,23 +185,34 @@ body, html {
   font-size: 13px;
   background: rgba(255, 255, 255, 0.65);
   border: 1.5px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 4px 12px rgba(236,72,153,0.28), inset 0 1px 3px rgba(255,255,255,0.85);
+  box-shadow: 0 4px 12px rgba(236, 72, 153, 0.28), inset 0 1px 3px rgba(255, 255, 255, 0.85);
   animation-fill-mode: forwards;
 }
-.bubble-item:hover { transform: scale(1.15); }
-.bubble-item:active { transform: scale(0.9); }
+
+.bubble-item:hover {
+  transform: scale(1.15);
+}
+
+.bubble-item:active {
+  transform: scale(0.9);
+}
+
 .bubble-popped {
   animation: pop-sparkle 0.3s forwards cubic-bezier(0.1, 0.9, 0.2, 1) !important;
   pointer-events: none !important;
 }
+
 .animate-new-slot {
   animation: slide-down-new-slot 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
 
 @keyframes alarm-pulse-border {
-  0%, 100% {
+
+  0%,
+  100% {
     box-shadow: inset 0 0 35px rgba(239, 68, 68, 0.4), 0 0 45px rgba(239, 68, 68, 0.6);
   }
+
   50% {
     box-shadow: inset 0 0 70px rgba(239, 68, 68, 0.85), 0 0 65px rgba(245, 158, 11, 0.85);
   }
@@ -96,10 +227,12 @@ body, html {
     transform: translateY(-90px) scale(0.9);
     opacity: 0;
   }
+
   60% {
     transform: translateY(6px) scale(1.02);
     opacity: 1;
   }
+
   100% {
     transform: translateY(0) scale(1);
     opacity: 1;
@@ -110,16 +243,31 @@ body, html {
   animation: slide-down-notification 0.45s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.orb-1 { animation: apple-mesh-spin 15s infinite ease-in-out; filter: blur(55px); }
-.orb-2 { animation: apple-mesh-drift 18s infinite ease-in-out; filter: blur(55px); }
-.orb-3 { animation: apple-mesh-spin 22s infinite reverse ease-in-out; filter: blur(60px); }
-.orb-4 { animation: apple-mesh-drift 14s infinite alternate ease-in-out; filter: blur(50px); }
+.orb-1 {
+  animation: apple-mesh-spin 15s infinite ease-in-out;
+  filter: blur(55px);
+}
+
+.orb-2 {
+  animation: apple-mesh-drift 18s infinite ease-in-out;
+  filter: blur(55px);
+}
+
+.orb-3 {
+  animation: apple-mesh-spin 22s infinite reverse ease-in-out;
+  filter: blur(60px);
+}
+
+.orb-4 {
+  animation: apple-mesh-drift 14s infinite alternate ease-in-out;
+  filter: blur(50px);
+}
 
 .apple-glow-btn {
-  background: linear-gradient(135deg, #2563EB 0%, #7C3AED 50%, #EC4899 100%);
+  background: linear-gradient(135deg, #8B5CF6 0%, #6366F1 48%, #10B981 100%);
   background-size: 200% 200%;
   animation: gradient-shift 6s ease infinite;
-  box-shadow: 0 8px 25px -4px rgba(124, 58, 237, 0.4);
+  box-shadow: 0 8px 26px -4px rgba(139, 92, 246, 0.45), 0 4px 16px -4px rgba(16, 185, 129, 0.35);
 }
 
 /* ================= LIGHT MODE (DEFAULT - SÁNG SỦA, RÕ NÉT) ================= */
@@ -127,6 +275,7 @@ body, html {
   background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 50%, #fdf4ff 100%);
   color: #0f172a;
 }
+
 .light-mode .apple-glass {
   background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(20px);
@@ -135,11 +284,13 @@ body, html {
   box-shadow: 0 6px 24px -4px rgba(15, 23, 42, 0.06);
   color: #0f172a;
 }
+
 .light-mode .apple-sheet {
   background: rgba(255, 255, 255, 0.97);
   border-top: 1px solid rgba(203, 213, 225, 0.85);
   color: #0f172a;
 }
+
 .light-mode .apple-input {
   background: #ffffff;
   border: 1.5px solid #cbd5e1;
@@ -155,6 +306,16 @@ body, html {
 .light-mode p:not([class*="text-"]),
 .light-mode label {
   color: #0f172a;
+}
+
+.light-mode [data-dark-surface="true"],
+.light-mode [data-dark-surface="true"] h1,
+.light-mode [data-dark-surface="true"] h2,
+.light-mode [data-dark-surface="true"] h3,
+.light-mode [data-dark-surface="true"] h4,
+.light-mode [data-dark-surface="true"] p:not([class*="text-"]),
+.light-mode [data-dark-surface="true"] label {
+  color: #f8fafc !important;
 }
 
 /* Bảo toàn màu gradient trong suốt cho text-transparent */
@@ -204,36 +365,27 @@ body, html {
   color: #ffffff !important;
 }
 
-.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]):not([class*="bg-pink-"]):not([class*="bg-purple-"]):not([class*="bg-emerald-"]):not([class*="bg-red-"]):not([class*="bg-blue-"]) > .text-white,
-.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]):not([class*="bg-pink-"]):not([class*="bg-purple-"]):not([class*="bg-emerald-"]):not([class*="bg-red-"]):not([class*="bg-blue-"]) > .text-white\/90,
-.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]):not([class*="bg-pink-"]):not([class*="bg-purple-"]):not([class*="bg-emerald-"]):not([class*="bg-red-"]):not([class*="bg-blue-"]) > .text-white\/80 {
+.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]):not([class*="bg-pink-"]):not([class*="bg-purple-"]):not([class*="bg-emerald-"]):not([class*="bg-red-"]):not([class*="bg-blue-"])>.text-white,
+.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]):not([class*="bg-pink-"]):not([class*="bg-purple-"]):not([class*="bg-emerald-"]):not([class*="bg-red-"]):not([class*="bg-blue-"])>.text-white\/90,
+.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]):not([class*="bg-pink-"]):not([class*="bg-purple-"]):not([class*="bg-emerald-"]):not([class*="bg-red-"]):not([class*="bg-blue-"])>.text-white\/80 {
   color: #0f172a;
 }
-.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]) > .text-white\/70,
-.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]) > .text-white\/60,
-.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"]) > .text-white\/50 {
+
+.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"])>.text-white\/70,
+.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"])>.text-white\/60,
+.light-mode :not(.apple-glow-btn):not([class*="bg-gradient"])>.text-white\/50 {
   color: #475569;
 }
 
-/* ================= DARK MODE (SÁNG RÕ, HIỆN ĐẠI, DỊU MẮT - KHÔNG BỊ TỐI ĐEN) ================= */
+/* ================= DARK MODE (OBSIDIAN SPATIAL #0B0F17 + EMERALD #10B981 + VIOLET #8B5CF6) ================= */
 .dark-mode {
-  background: linear-gradient(135deg, #13172b 0%, #1d2242 50%, #171b34 100%);
-  color: #f8fafc;
-}
-.dark-mode .text-slate-900,
-.dark-mode .text-slate-800 {
+  background: #0B0F17;
   color: #f8fafc;
 }
 
-.dark-mode .bg-white .text-slate-900,
-.dark-mode .bg-white .text-slate-800,
-.dark-mode .bg-white\/95 .text-slate-900,
-.dark-mode .bg-white\/95 .text-slate-800,
-.dark-mode .bg-white\/90 .text-slate-900,
-.dark-mode .bg-white\/90 .text-slate-800,
-.dark-mode [class*="bg-white"] .text-slate-900,
-.dark-mode [class*="bg-white"] .text-slate-800 {
-  color: #0f172a !important;
+.dark-mode .text-slate-900,
+.dark-mode .text-slate-800 {
+  color: #f8fafc;
 }
 
 /* ================= SPOTLIGHT TUTORIAL TOOLTIP ================= */
@@ -244,11 +396,13 @@ body, html {
   color: #0f172a !important;
   box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.28) !important;
 }
+
 .spotlight-card p,
 .spotlight-card b,
 .spotlight-card span:not(.apple-glow-btn *) {
   color: #0f172a !important;
 }
+
 .spotlight-arrow {
   border-left: 10px solid transparent !important;
   border-right: 10px solid transparent !important;
@@ -259,11 +413,12 @@ body, html {
 /* Dark Mode */
 .dark-mode .spotlight-card,
 .dark .spotlight-card {
-  background: #1e2440 !important;
-  border: 2px solid rgba(168, 85, 247, 0.5) !important;
+  background: #0B0F17 !important;
+  border: 2px solid rgba(139, 92, 246, 0.55) !important;
   color: #ffffff !important;
-  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.65), 0 0 25px rgba(139, 92, 246, 0.35) !important;
+  box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.8), 0 0 25px rgba(139, 92, 246, 0.35), 0 0 18px rgba(16, 185, 129, 0.2) !important;
 }
+
 .dark-mode .spotlight-card p,
 .dark-mode .spotlight-card b,
 .dark-mode .spotlight-card span:not(.apple-glow-btn *),
@@ -272,9 +427,10 @@ body, html {
 .dark .spotlight-card span:not(.apple-glow-btn *) {
   color: #ffffff !important;
 }
+
 .dark-mode .spotlight-arrow,
 .dark .spotlight-arrow {
-  border-bottom-color: #1e2440 !important;
+  border-bottom-color: #0B0F17 !important;
 }
 
 /* Onboarding Dialog */
@@ -282,11 +438,14 @@ body, html {
   background: rgba(255, 255, 255, 0.96);
   color: #0f172a;
 }
+
+/* Dark Mode Onboarding & Menu Popup */
 .dark-mode .onboarding-dialog,
 .dark .onboarding-dialog {
-  background: rgba(30, 36, 64, 0.96) !important;
+  background: rgba(11, 15, 23, 0.96) !important;
   color: #ffffff !important;
 }
+
 .dark-mode .onboarding-dialog b,
 .dark-mode .onboarding-dialog strong {
   color: #ffffff !important;
@@ -301,9 +460,13 @@ body, html {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   user-select: none;
   flex-shrink: 0;
+}
+
+.app-menu-btn:active {
+  transform: scale(0.95) !important;
 }
 
 .light-mode .app-menu-btn:not(.is-open) {
@@ -312,10 +475,12 @@ body, html {
   border: 1.5px solid rgba(203, 213, 225, 0.95) !important;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08) !important;
 }
+
 .light-mode .app-menu-btn:not(.is-open) svg {
   color: #0f172a !important;
   stroke: #0f172a !important;
 }
+
 .light-mode .app-menu-btn:not(.is-open):hover {
   background: #ffffff !important;
   transform: scale(1.06);
@@ -331,11 +496,13 @@ body, html {
   backdrop-filter: blur(16px) !important;
   -webkit-backdrop-filter: blur(16px) !important;
 }
+
 .dark-mode .app-menu-btn:not(.is-open) svg,
 .dark .app-menu-btn:not(.is-open) svg {
   color: #ffffff !important;
   stroke: #ffffff !important;
 }
+
 .dark-mode .app-menu-btn:not(.is-open):hover,
 .dark .app-menu-btn:not(.is-open):hover {
   background: rgba(255, 255, 255, 0.34) !important;
@@ -351,6 +518,7 @@ body, html {
   box-shadow: 0 6px 24px rgba(236, 72, 153, 0.5), 0 0 15px rgba(168, 85, 247, 0.4) !important;
   transform: scale(0.95);
 }
+
 .app-menu-btn.is-open svg {
   color: #ffffff !important;
   stroke: #ffffff !important;
@@ -364,18 +532,23 @@ body, html {
   box-shadow: 0 16px 36px -6px rgba(0, 0, 0, 0.16), 0 0 15px rgba(0, 0, 0, 0.04) !important;
   color: #0f172a !important;
 }
+
 .menu-popup .menu-item {
   color: #334155 !important;
 }
+
 .menu-popup .menu-item svg {
   color: #64748b !important;
 }
+
 .menu-popup .menu-item span {
   color: #334155 !important;
 }
+
 .menu-popup .menu-item:hover {
   background: rgba(241, 245, 249, 0.95) !important;
 }
+
 .menu-popup .menu-item:hover span,
 .menu-popup .menu-item:hover svg {
   color: #0f172a !important;
@@ -386,6 +559,7 @@ body, html {
   background: rgba(168, 85, 247, 0.12) !important;
   border: 1px solid rgba(168, 85, 247, 0.25) !important;
 }
+
 .menu-popup .menu-item.active-wishlist span,
 .menu-popup .menu-item.active-wishlist svg {
   color: #9333ea !important;
@@ -395,6 +569,7 @@ body, html {
   background: rgba(16, 185, 129, 0.12) !important;
   border: 1px solid rgba(16, 185, 129, 0.25) !important;
 }
+
 .menu-popup .menu-item.active-price-chart span,
 .menu-popup .menu-item.active-price-chart svg {
   color: #059669 !important;
@@ -404,6 +579,7 @@ body, html {
   background: rgba(236, 72, 153, 0.12) !important;
   border: 1px solid rgba(236, 72, 153, 0.25) !important;
 }
+
 .menu-popup .menu-item.active-account span,
 .menu-popup .menu-item.active-account svg {
   color: #db2777 !important;
@@ -413,6 +589,7 @@ body, html {
   background: rgba(14, 165, 233, 0.12) !important;
   border: 1px solid rgba(14, 165, 233, 0.25) !important;
 }
+
 .menu-popup .menu-item.active-main span,
 .menu-popup .menu-item.active-main svg {
   color: #0284c7 !important;
@@ -421,18 +598,23 @@ body, html {
 .menu-popup .menu-divider {
   background: rgba(226, 232, 240, 0.9) !important;
 }
+
 .menu-popup .menu-feedback {
   color: #d97706 !important;
 }
+
 .menu-popup .menu-feedback span {
   color: #d97706 !important;
 }
+
 .menu-popup .menu-feedback-sub {
   color: #b45309 !important;
 }
+
 .menu-popup .menu-feedback:hover {
   background: rgba(254, 243, 199, 0.7) !important;
 }
+
 .menu-popup .menu-feedback-locked span,
 .menu-popup .menu-feedback-locked p {
   color: #94a3b8 !important;
@@ -441,27 +623,32 @@ body, html {
 /* Dark Mode Menu Popup */
 .dark-mode .menu-popup,
 .dark .menu-popup {
-  background: rgba(26, 32, 58, 0.97) !important;
-  border: 1.5px solid rgba(255, 255, 255, 0.26) !important;
-  box-shadow: 0 20px 45px -5px rgba(0, 0, 0, 0.75), 0 0 30px rgba(168, 85, 247, 0.3) !important;
+  background: rgba(11, 15, 23, 0.97) !important;
+  border: 1.5px solid rgba(139, 92, 246, 0.38) !important;
+  box-shadow: 0 20px 45px -5px rgba(0, 0, 0, 0.8), 0 0 30px rgba(139, 92, 246, 0.25) !important;
   color: #ffffff !important;
 }
+
 .dark-mode .menu-popup .menu-item,
 .dark .menu-popup .menu-item {
   color: rgba(255, 255, 255, 0.9) !important;
 }
+
 .dark-mode .menu-popup .menu-item svg,
 .dark .menu-popup .menu-item svg {
   color: rgba(255, 255, 255, 0.7) !important;
 }
+
 .dark-mode .menu-popup .menu-item span,
 .dark .menu-popup .menu-item span {
   color: rgba(255, 255, 255, 0.9) !important;
 }
+
 .dark-mode .menu-popup .menu-item:hover,
 .dark .menu-popup .menu-item:hover {
   background: rgba(255, 255, 255, 0.12) !important;
 }
+
 .dark-mode .menu-popup .menu-item:hover span,
 .dark-mode .menu-popup .menu-item:hover svg,
 .dark .menu-popup .menu-item:hover span,
@@ -475,6 +662,7 @@ body, html {
   background: rgba(168, 85, 247, 0.25) !important;
   border: 1px solid rgba(168, 85, 247, 0.4) !important;
 }
+
 .dark-mode .menu-popup .menu-item.active-wishlist span,
 .dark-mode .menu-popup .menu-item.active-wishlist svg,
 .dark .menu-popup .menu-item.active-wishlist span,
@@ -487,6 +675,7 @@ body, html {
   background: rgba(16, 185, 129, 0.25) !important;
   border: 1px solid rgba(16, 185, 129, 0.4) !important;
 }
+
 .dark-mode .menu-popup .menu-item.active-price-chart span,
 .dark-mode .menu-popup .menu-item.active-price-chart svg,
 .dark .menu-popup .menu-item.active-price-chart span,
@@ -499,6 +688,7 @@ body, html {
   background: rgba(236, 72, 153, 0.25) !important;
   border: 1px solid rgba(236, 72, 153, 0.4) !important;
 }
+
 .dark-mode .menu-popup .menu-item.active-account span,
 .dark-mode .menu-popup .menu-item.active-account svg,
 .dark .menu-popup .menu-item.active-account span,
@@ -511,6 +701,7 @@ body, html {
   background: rgba(14, 165, 233, 0.25) !important;
   border: 1px solid rgba(14, 165, 233, 0.4) !important;
 }
+
 .dark-mode .menu-popup .menu-item.active-main span,
 .dark-mode .menu-popup .menu-item.active-main svg,
 .dark .menu-popup .menu-item.active-main span,
@@ -522,22 +713,27 @@ body, html {
 .dark .menu-popup .menu-divider {
   background: rgba(255, 255, 255, 0.14) !important;
 }
+
 .dark-mode .menu-popup .menu-feedback,
 .dark .menu-popup .menu-feedback {
   color: #fbbf24 !important;
 }
+
 .dark-mode .menu-popup .menu-feedback span,
 .dark .menu-popup .menu-feedback span {
   color: #fbbf24 !important;
 }
+
 .dark-mode .menu-popup .menu-feedback-sub,
 .dark .menu-popup .menu-feedback-sub {
   color: rgba(252, 211, 77, 0.85) !important;
 }
+
 .dark-mode .menu-popup .menu-feedback:hover,
 .dark .menu-popup .menu-feedback:hover {
   background: rgba(255, 255, 255, 0.1) !important;
 }
+
 .dark-mode .menu-popup .menu-feedback-locked span,
 .dark-mode .menu-popup .menu-feedback-locked p,
 .dark .menu-popup .menu-feedback-locked span,
@@ -580,28 +776,39 @@ body, html {
 }
 
 .dark-mode .apple-glass {
-  background: rgba(30, 36, 66, 0.85);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.45);
+  background: rgba(15, 21, 35, 0.82);
+  backdrop-filter: blur(26px);
+  -webkit-backdrop-filter: blur(26px);
+  border: 1px solid rgba(139, 92, 246, 0.24);
+  box-shadow: 0 12px 36px -8px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   color: #f8fafc;
 }
+
 .dark-mode .apple-sheet {
-  background: rgba(24, 29, 54, 0.94);
+  background: rgba(11, 15, 23, 0.9);
   backdrop-filter: blur(32px);
   -webkit-backdrop-filter: blur(32px);
-  border-top: 1px solid rgba(255, 255, 255, 0.18);
+  border-top: 1px solid rgba(139, 92, 246, 0.25);
   color: #f8fafc;
 }
+
 .dark-mode .apple-input {
-  background: rgba(36, 43, 76, 0.92);
-  border: 2px solid rgba(255, 255, 255, 0.18);
+  background: rgba(11, 15, 23, 0.92);
+  border: 1.5px solid rgba(139, 92, 246, 0.35);
   color: #ffffff;
 }
 
+.dark-mode .apple-input:focus {
+  border-color: rgba(16, 185, 129, 0.75);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.16);
+}
+
 @media (max-width: 768px) {
-  .light-mode .apple-glass, .light-mode .apple-sheet, .dark-mode .apple-glass, .dark-mode .apple-sheet {
+
+  .light-mode .apple-glass,
+  .light-mode .apple-sheet,
+  .dark-mode .apple-glass,
+  .dark-mode .apple-sheet {
     backdrop-filter: blur(10px) !important;
     -webkit-backdrop-filter: blur(10px) !important;
   }

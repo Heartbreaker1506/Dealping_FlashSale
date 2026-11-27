@@ -99,6 +99,7 @@ interface ViewRouterProps {
   canLeaveFeedback: boolean
   onOpenFeedback: () => void
   onBlockedFeedbackClick: () => void
+  onOpenAIChat?: () => void
 }
 
 export function ViewRouter({
@@ -163,6 +164,7 @@ export function ViewRouter({
   canLeaveFeedback,
   onOpenFeedback,
   onBlockedFeedbackClick,
+  onOpenAIChat,
 }: ViewRouterProps) {
   switch (view) {
     case "onboarding":
@@ -260,6 +262,7 @@ export function ViewRouter({
           isDark={isDark}
           onToggleTheme={onToggleTheme}
           onRestartTutorial={onRestartTutorial}
+          onOpenAIChat={onOpenAIChat}
         />
       )
 

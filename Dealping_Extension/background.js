@@ -96,6 +96,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       chrome.storage.local.set({
         lastCapturedDealPingProduct: {
           productName: scrapedData.productName || "Sản phẩm sàn TMĐT",
+          variantName: scrapedData.variantName || "",
           detectedPrice: scrapedData.detectedPrice,
           originalStrikePrice: scrapedData.originalStrikePrice,
           isVoucherPrice: scrapedData.isVoucherPrice,

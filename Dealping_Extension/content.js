@@ -74,7 +74,7 @@
           }
         };
         walk(routerJson);
-      } catch (e) {}
+      } catch (e) { }
     }
 
     // 2. Dự phòng đọc trực tiếp từ chữ giá to trên giao diện TikTok Shop
@@ -246,6 +246,14 @@
       ? h1.textContent.trim()
       : document.title.replace(/\s*\|\s*Shopee.*$/i, "").trim();
 
+    let variantName = "";
+    const selectedVarBtn = document.querySelector(
+      'button.product-variation--selected, button[class*="product-variation"][class*="selected"], [role="radiogroup"] button[aria-checked="true"], [role="radiogroup"] button[aria-pressed="true"], button[class*="variation"][aria-selected="true"]'
+    );
+    if (selectedVarBtn) {
+      variantName = (selectedVarBtn.innerText || selectedVarBtn.textContent || "").trim();
+    }
+
     if (!detectedPrice) return null;
 
     const tier1 = Math.round((detectedPrice * 0.9) / 1000) * 1000;
@@ -257,6 +265,7 @@
       itemId,
       url: url.split("?")[0],
       productName,
+      variantName,
       imageUrl,
       detectedPrice,
       isVoucherPrice,
@@ -269,7 +278,23 @@
     };
   }
 
+  function ensureToastStyle() {
+    if (document.getElementById("dealping-toast-keyframes")) return;
+    const styleEl = document.createElement("style");
+    styleEl.id = "dealping-toast-keyframes";
+    styleEl.textContent = `
+      @keyframes dealpingToastLife {
+        0% { opacity: 0; transform: translateY(-8px) scale(0.96); }
+        12% { opacity: 1; transform: translateY(0) scale(1); }
+        82% { opacity: 1; transform: translateY(0) scale(1); }
+        100% { opacity: 0; transform: translateY(-6px) scale(0.97); }
+      }
+    `;
+    (document.head || document.documentElement).appendChild(styleEl);
+  }
+
   function showMiniToast(data) {
+    ensureToastStyle();
     let pill = document.getElementById("dealping-mini-pill");
     if (!pill) {
       pill = document.createElement("div");
@@ -280,8 +305,8 @@
       position: fixed;
       top: 76px;
       right: 20px;
-      background: rgba(15, 23, 42, 0.92);
-      border: 1px solid rgba(56, 189, 248, 0.5);
+      background: rgba(11, 15, 23, 0.94);
+      border: 1px solid rgba(16, 185, 129, 0.55);
       border-radius: 999px;
       padding: 6px 14px;
       color: #f8fafc;
@@ -290,168 +315,303 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      box-shadow: 0 8px 20px rgba(0,0,0,0.35);
+      box-shadow: 0 8px 24px rgba(139, 92, 246, 0.35);
       z-index: 2147483647;
       pointer-events: none;
-      opacity: 1;
-      transition: opacity 0.4s ease;
+      animation: dealpingToastLife 3.8s ease forwards;
     `;
+    // Force re-trigger CSS animation on subsequent price updates
+    pill.style.animation = "none";
+    void pill.offsetWidth;
+    pill.style.animation = "dealpingToastLife 3.8s ease forwards";
+
+    const variantTag = data.variantName ? ` <span style="color:#a78bfa;">(${data.variantName})</span>` : "";
     pill.innerHTML = `
-      <span style="width:8px;height:8px;border-radius:50%;background:#4ade80;display:inline-block;"></span>
-      <span>DealPing đã bắt giá <b style="color:#4ade80;">${formatVnd(data.detectedPrice)}</b> — Copy link dán vào Web App ngay!</span>
+      <span style="width:8px;height:8px;border-radius:50%;background:#10b981;display:inline-block;"></span>
+      <span>DealPing đã bắt giá <b style="color:#10b981;">${formatVnd(data.detectedPrice)}</b>${variantTag} — Đã đồng bộ!</span>
     `;
-    setTimeout(() => {
-      if (pill) pill.style.opacity = "0";
-    }, 3500);
   }
 
-  let scanAttempts = 0;
+  const VARIATION_BTN_SELECTOR =
+    'button.product-variation, button[class*="product-variation"], [role="radiogroup"] button, button.sApkZm';
+
+  const pageBootTime = Date.now();
   let lastPrice = null;
   let lastItemId = null;
-  let scanInterval = null;
+  let lastVariant = "";
+  let hasScrolledOnce = false;
+  let variationClickedAt = 0;
+  let preClickPriceSnapshot = null;
+  let manualClickAt = 0;
+  let waitingManualRescan = false;
+  let initialScanDone = false;
+  let renderCheckInterval = null;
+  let variationObserver = null;
 
-  // Tự động chọn phân loại đầu tiên còn hàng khi mở trang để tránh bẫy giá mồi
-  function autoSelectFirstVariation() {
-    try {
-      const variationButtons = Array.from(
-        document.querySelectorAll(
-          'button.product-variation, button[class*="product-variation"], button[class*="variation"]'
-        )
-      );
+  function isVariationSelected(btn) {
+    const cls = (btn.className || "").toString();
+    const ariaSel = btn.getAttribute("aria-selected");
+    const ariaCheck = btn.getAttribute("aria-checked");
+    const ariaPressed = btn.getAttribute("aria-pressed");
+    const hasTick = btn.querySelector('[class*="tick"], svg, [class*="check"]');
+    return (
+      cls.includes("selected") ||
+      ariaSel === "true" ||
+      ariaCheck === "true" ||
+      ariaPressed === "true" ||
+      Boolean(hasTick)
+    );
+  }
 
-      if (variationButtons.length === 0) return false;
+  function isVariationAvailable(btn) {
+    const cls = (btn.className || "").toString();
+    const ariaDisabled = btn.getAttribute("aria-disabled");
+    return !btn.disabled && !cls.includes("disabled") && ariaDisabled !== "true";
+  }
 
-      // Kiểm tra xem đã có nút nào đang được chọn chưa (class selected / dấu tích / aria-selected)
-      const isSelected = (btn) => {
-        const cls = btn.className || "";
-        const ariaSel = btn.getAttribute("aria-selected");
-        const ariaCheck = btn.getAttribute("aria-checked");
-        const hasTick = btn.querySelector('[class*="tick"], svg, [class*="check"]');
-        return (
-          cls.includes("selected") ||
-          ariaSel === "true" ||
-          ariaCheck === "true" ||
-          Boolean(hasTick)
-        );
-      };
+  function getVariationGroups() {
+    let buttons = Array.from(document.querySelectorAll(VARIATION_BTN_SELECTOR)).filter((btn) => {
+      const rect = btn.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
 
-      const hasAnySelected = variationButtons.some(isSelected);
-      if (hasAnySelected) return false;
-
-      const isAvailable = (btn) => {
-        const cls = btn.className || "";
-        const ariaDisabled = btn.getAttribute("aria-disabled");
-        return !btn.disabled && !cls.includes("disabled") && ariaDisabled !== "true";
-      };
-
-      // Thử tìm theo từng nhóm phân loại (màu sắc / phiên bản...)
-      const parentGroups = new Set(
-        variationButtons.map((btn) => btn.parentElement).filter(Boolean)
-      );
-      let clickedAny = false;
-
-      if (parentGroups.size > 1) {
-        parentGroups.forEach((group) => {
-          const groupButtons = Array.from(
-            group.querySelectorAll(
-              'button.product-variation, button[class*="product-variation"], button[class*="variation"]'
-            )
-          );
-          const groupSelected = groupButtons.some(isSelected);
-          if (!groupSelected) {
-            const firstInGroup = groupButtons.find(isAvailable);
-            if (firstInGroup) {
-              firstInGroup.click();
-              clickedAny = true;
+    // Dự phòng nếu Shopee đổi class variation: dò theo nhãn tiêu đề phân loại (Màu sắc / Phiên bản / Size / Phân loại)
+    if (buttons.length === 0) {
+      const headings = Array.from(document.querySelectorAll("h3, label, div, span"));
+      for (const h of headings) {
+        if (h.childElementCount === 0 && h.textContent) {
+          const txt = h.textContent.trim();
+          if (/^(phân loại|màu|màu sắc|kích cỡ|size|phiên bản|dung lượng|loại)$/i.test(txt)) {
+            const row = h.parentElement;
+            if (row) {
+              const rowButtons = Array.from(row.querySelectorAll("button")).filter((b) => {
+                const r = b.getBoundingClientRect();
+                const bTxt = (b.innerText || b.textContent || "").trim();
+                return (
+                  r.width > 0 &&
+                  r.height > 0 &&
+                  bTxt.length > 0 &&
+                  !/thêm vào giỏ|mua ngay|chat|xem shop/i.test(bTxt)
+                );
+              });
+              if (rowButtons.length > 0) buttons.push(...rowButtons);
             }
           }
-        });
-      }
-
-      if (!clickedAny) {
-        const firstAvailable = variationButtons.find(isAvailable);
-        if (firstAvailable) {
-          firstAvailable.click();
-          clickedAny = true;
         }
       }
+    }
 
-      if (clickedAny) {
-        console.log(
-          "[DealPing] Đã tự động click chọn phân loại đầu tiên còn hàng để chống giá mồi!"
-        );
+    if (buttons.length === 0) return [];
+
+    const groupsMap = new Map();
+    buttons.forEach((btn) => {
+      const parent = btn.parentElement || document.body;
+      if (!groupsMap.has(parent)) groupsMap.set(parent, []);
+      groupsMap.get(parent).push(btn);
+    });
+    return Array.from(groupsMap.values());
+  }
+
+  // Bọc chọn biến thể bằng MutationObserver: vừa thấy container nút phân loại là click ngay biến thể còn hàng đầu tiên
+  function ensureFirstVariationSelected() {
+    try {
+      const groups = getVariationGroups();
+      if (groups.length === 0) {
+        return { hasVariations: false, clickedNow: false, allSelected: false };
       }
-      return clickedAny;
+
+      let clickedNow = false;
+      groups.forEach((groupButtons) => {
+        const hasSelected = groupButtons.some(isVariationSelected);
+        if (!hasSelected) {
+          const firstAvailable = groupButtons.find(isVariationAvailable);
+          if (firstAvailable && !firstAvailable.dataset.dealpingAutoClicked) {
+            firstAvailable.dataset.dealpingAutoClicked = "1";
+            firstAvailable.click();
+            clickedNow = true;
+            console.log(
+              "[DealPing] MutationObserver đã tự click phân loại đầu tiên còn hàng:",
+              (firstAvailable.innerText || firstAvailable.textContent || "").trim()
+            );
+          }
+        }
+      });
+
+      const allSelected = groups.every((groupButtons) => {
+        const hasAvail = groupButtons.some(isVariationAvailable);
+        return !hasAvail || groupButtons.some(isVariationSelected);
+      });
+
+      return { hasVariations: true, clickedNow, allSelected };
     } catch (e) {
-      return false;
+      return { hasVariations: false, clickedNow: false, allSelected: false };
     }
   }
 
-  function scanAndCache(isManualClick = false) {
-    scanAttempts++;
+  function hasUnresolvedPriceRange() {
+    // Kiểm tra xem vùng giá chính trên Shopee có đang hiển thị khoảng min - max ("542.500₫ - 695.304₫") không
+    const priceCandidates = Array.from(document.querySelectorAll("div, span"));
+    for (const el of priceCandidates) {
+      if (el.childElementCount <= 2) {
+        const txt = (el.textContent || "").trim();
+        if (/₫.*\s*-\s*.*₫|\d{1,3}(?:\.\d{3})+\s*-\s*\d{1,3}(?:\.\d{3})+\s*₫/.test(txt)) {
+          const rect = el.getBoundingClientRect();
+          if (rect.top > 80 && rect.top < 750 && rect.width > 0) {
+            const fontSize = parseFloat(window.getComputedStyle(el).fontSize) || 0;
+            if (fontSize >= 20) return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  function publishScrapedData(data) {
+    lastPrice = data.detectedPrice;
+    lastItemId = data.itemId;
+    lastVariant = data.variantName || "";
+
+    try {
+      chrome.storage.local.get(["dealping_price_cache"], (res) => {
+        const cache = res.dealping_price_cache || {};
+        cache[data.itemId] = data;
+        chrome.storage.local.set({
+          dealping_price_cache: cache,
+          lastCapturedDealPingProduct: data
+        });
+      });
+      chrome.runtime.sendMessage({
+        type: "DEALPING_DOM_SCRAPED",
+        data: data
+      });
+    } catch (e) { }
+
+    showMiniToast(data);
+  }
+
+  function evaluateDomAndScan(triggerSource) {
+    const isTikTok = window.location.href.includes("tiktok.com");
+
+    if (!hasScrolledOnce && document.body && Date.now() - pageBootTime >= 300) {
+      hasScrolledOnce = true;
+      try {
+        window.scrollBy({ top: 100, behavior: "smooth" });
+      } catch (e) { }
+    }
+
+    if (!isTikTok) {
+      // 1. Chọn biến thể còn hàng đầu tiên ngay khi container phân loại xuất hiện
+      const varState = ensureFirstVariationSelected();
+      if (varState.clickedNow) {
+        const currentSnapshot = extractShopeeProductData();
+        preClickPriceSnapshot = currentSnapshot ? currentSnapshot.detectedPrice : null;
+        variationClickedAt = Date.now();
+        // Dừng ở đây để đợi DOM nhảy giá sau click rồi mới scan
+        return;
+      }
+
+      // Nếu trang có nút phân loại nhưng chưa xong render selection -> chờ tiếp
+      if (varState.hasVariations && !varState.allSelected && !waitingManualRescan) {
+        return;
+      }
+
+      // Nếu đang trong thời gian chờ Shopee render giá sau khi click auto-variation:
+      // Đợi tối thiểu 250ms kể cả khi giá bắt đầu đổi để khung "Giá Sau Voucher" render đồng bộ
+      if (variationClickedAt > 0 && !waitingManualRescan) {
+        const elapsedSinceClick = Date.now() - variationClickedAt;
+        const probe = extractShopeeProductData();
+        const priceChangedAfterClick =
+          probe && preClickPriceSnapshot && probe.detectedPrice !== preClickPriceSnapshot;
+
+        if (elapsedSinceClick < (priceChangedAfterClick ? 250 : 450)) {
+          return;
+        }
+        if (hasUnresolvedPriceRange() && elapsedSinceClick < 1500) {
+          return;
+        }
+      }
+    }
+
+    // Nếu người dùng vừa tự tay click đổi phân loại, đợi 350ms để React trên Shopee render giá mới
+    if (waitingManualRescan) {
+      if (Date.now() - manualClickAt < 350) {
+        return;
+      }
+    }
+
     const data = extractShopeeProductData();
     if (!data) return;
 
-    // Trong 4 lần quét đầu tiên (tức ~2.4s đầu) trừ khi người dùng click tay:
-    // CHỈ gửi kết quả về background.js nếu tìm thấy nhãn "Giá sau voucher" (data.isVoucherPrice === true).
-    // Hễ thấy isVoucherPrice === true là bắn về và đóng tab ngay lập tức!
-    if (!isManualClick && scanAttempts <= 4 && !data.isVoucherPrice) {
-      return;
+    // Trên lần mở trang đầu: ưu tiên chờ Shopee render nhãn "Giá Sau Voucher" (tối đa 2.2s từ lúc mở hoặc 900ms sau khi click phân loại)
+    if (!waitingManualRescan && !initialScanDone) {
+      const waitedFromBoot = Date.now() - pageBootTime;
+      const waitedAfterClick = variationClickedAt > 0 ? Date.now() - variationClickedAt : waitedFromBoot;
+      if (!data.isVoucherPrice && (waitedFromBoot < 2200 || waitedAfterClick < 900)) {
+        return;
+      }
     }
 
-    // Từ lần 5 trở đi (sau 2.5s, trang đã load 100%) mà món hàng không có nhãn "Giá sau voucher",
-    // HOẶC nếu đã bắt được isVoucherPrice === true ở các lần quét / click tay:
-    if (data.detectedPrice !== lastPrice || data.itemId !== lastItemId) {
-      lastPrice = data.detectedPrice;
-      lastItemId = data.itemId;
+    const changed =
+      data.detectedPrice !== lastPrice ||
+      data.itemId !== lastItemId ||
+      (data.variantName && data.variantName !== lastVariant);
 
-      try {
-        chrome.storage.local.get(["dealping_price_cache"], (res) => {
-          const cache = res.dealping_price_cache || {};
-          cache[data.itemId] = data;
-          chrome.storage.local.set({
-            dealping_price_cache: cache,
-            lastCapturedDealPingProduct: data
-          });
-        });
-        chrome.runtime.sendMessage({
-          type: "DEALPING_DOM_SCRAPED",
-          data: data
-        });
-      } catch (e) {}
+    if (changed) {
+      publishScrapedData(data);
+      initialScanDone = true;
 
-      showMiniToast(data);
+      if (waitingManualRescan && Date.now() - manualClickAt >= 750) {
+        waitingManualRescan = false;
+      }
 
-      if (scanInterval) {
-        clearInterval(scanInterval);
-        scanInterval = null;
+      if (!waitingManualRescan && renderCheckInterval) {
+        clearInterval(renderCheckInterval);
+        renderCheckInterval = null;
+      }
+    } else if (waitingManualRescan && Date.now() - manualClickAt >= 900) {
+      waitingManualRescan = false;
+      if (renderCheckInterval) {
+        clearInterval(renderCheckInterval);
+        renderCheckInterval = null;
       }
     }
   }
 
-  // 1. Tự động click chọn Phân loại đầu tiên còn hàng ở 400ms (và retry ở 750ms) để chống bẫy giá mồi
-  setTimeout(() => {
-    autoSelectFirstVariation();
-  }, 400);
-  setTimeout(() => {
-    autoSelectFirstVariation();
-  }, 750);
+  function startRenderCheckHeartbeat() {
+    if (renderCheckInterval) return;
+    renderCheckInterval = setInterval(() => {
+      evaluateDomAndScan("heartbeat");
+      if (initialScanDone && !waitingManualRescan) {
+        clearInterval(renderCheckInterval);
+        renderCheckInterval = null;
+      }
+    }, 250);
+  }
 
-  // 2. Cuộn nhẹ sau 500ms để kích hoạt Shopee render khung Voucher và giả lập người dùng thật
-  setTimeout(() => {
-    try {
-      window.scrollBy({ top: 100, behavior: "smooth" });
-    } catch (e) {}
-  }, 500);
+  // Khởi tạo MutationObserver canh container phân loại hàng & giá sản phẩm
+  const targetNode = document.documentElement || document.body;
+  if (targetNode) {
+    variationObserver = new MutationObserver(() => {
+      evaluateDomAndScan("mutation");
+    });
+    variationObserver.observe(targetNode, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "aria-selected", "aria-checked", "aria-pressed", "aria-disabled"]
+    });
+  }
 
-  // 3. Nhịp quét: lần đầu ở 900ms (đã đợi Shopee nhảy giá phân loại), sau đó mỗi 500ms lặp lại
-  setTimeout(() => scanAndCache(false), 900);
-  scanInterval = setInterval(() => scanAndCache(false), 500);
+  // Chạy kiểm tra ngay lập tức và duy trì nhịp heartbeat dự phòng (không dùng setTimeout)
+  evaluateDomAndScan("init");
+  startRenderCheckHeartbeat();
 
-  // 4. Lắng nghe sự kiện click để khi người dùng đổi phân loại (màu/bản/size),
-  // Extension lập tức quét lại giá mới và cập nhật Backend + Storage
-  document.addEventListener("click", () => {
-    setTimeout(() => scanAndCache(true), 350);
-    setTimeout(() => scanAndCache(true), 800);
+  // Lắng nghe click thật của người dùng khi đổi phân loại trên Shopee để rescan sau khi giá render
+  document.addEventListener("click", (ev) => {
+    if (ev && ev.isTrusted) {
+      manualClickAt = Date.now();
+      waitingManualRescan = true;
+      startRenderCheckHeartbeat();
+    }
   });
 })();

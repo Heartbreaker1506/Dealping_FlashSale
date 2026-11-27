@@ -44,7 +44,7 @@ export function TopControlBar({
       <header
         className={`absolute top-11 lg:relative lg:top-auto inset-x-2.5 sm:inset-x-4 lg:inset-x-0 lg:px-8 lg:py-3.5 flex items-center justify-between z-40 pointer-events-none lg:pointer-events-auto lg:border-b lg:backdrop-blur-xl shrink-0 transition-colors duration-300 ${
           isDark
-            ? "lg:border-white/15 lg:bg-[#14182e]/90"
+            ? "lg:border-[#8B5CF6]/20 lg:bg-[#0B0F17]/85 shadow-lg shadow-black/40"
             : "lg:border-slate-200/90 lg:bg-white/90 shadow-sm shadow-slate-200/50"
         }`}
       >
@@ -52,17 +52,17 @@ export function TopControlBar({
         <div className="flex items-center space-x-2 sm:space-x-3 lg:space-x-6 pointer-events-auto">
           <div
             onClick={() => onNavigate && onNavigate("main")}
-            className="flex items-center space-x-2 cursor-pointer select-none group"
+            className="flex items-center space-x-2 cursor-pointer select-none group active:scale-95 transition-transform duration-150"
             title="DealPing - Về trang chủ"
           >
             {/* Real App Mascot Logo (Embedded Base64 + Public SVG/PNG guarantee) */}
-            <div className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden shadow-md ring-2 ring-purple-500/50 dark:ring-pink-400/50 group-hover:scale-105 transition-transform bg-[#0f172a] shrink-0">
+            <div className="relative w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden shadow-md ring-2 ring-[#8B5CF6]/60 dark:ring-[#10B981]/60 group-hover:scale-105 transition-transform bg-[#0B0F17] shrink-0">
               <img
                 src={DEALPING_LOGO_URI}
                 alt="DealPing Logo"
                 className="w-full h-full object-cover"
               />
-              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-slate-900 animate-pulse" />
+              <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#10B981] border border-[#0B0F17] animate-pulse" />
             </div>
 
             {/* Brand Title */}
@@ -70,38 +70,38 @@ export function TopControlBar({
               <span
                 className={`text-xs sm:text-sm font-black tracking-wide text-transparent bg-clip-text ${
                   isDark
-                    ? "bg-gradient-to-r from-pink-400 via-purple-300 to-indigo-300"
-                    : "bg-gradient-to-r from-purple-700 via-pink-600 to-indigo-700"
+                    ? "bg-gradient-to-r from-[#10B981] via-teal-300 to-[#8B5CF6]"
+                    : "bg-gradient-to-r from-[#8B5CF6] via-indigo-600 to-[#10B981]"
                 }`}
               >
                 DEALPING
               </span>
               <span
-                className={`inline-block text-[7.5px] sm:text-[9px] px-1.5 py-0.5 rounded-full font-extrabold uppercase border mt-0.5 sm:mt-0 w-fit ${
+                className={`inline-block text-[7.5px] sm:text-[9px] px-1.5 py-0.5 rounded-full font-extrabold uppercase border mt-0.5 sm:mt-0 w-fit whitespace-nowrap shrink-0 ${
                   isDark
-                    ? "bg-pink-500/20 text-pink-300 border-pink-400/40"
-                    : "bg-pink-100 text-pink-700 border-pink-300"
+                    ? "bg-[#8B5CF6]/20 text-violet-300 border-[#8B5CF6]/45"
+                    : "bg-violet-100 text-violet-700 border-violet-300"
                 }`}
               >
-                FLASHSALE
+                SPATIAL 3D
               </span>
             </div>
           </div>
 
           {/* Navigation Tabs on Desktop */}
           {onNavigate && (
-            <nav className="hidden lg:flex items-center space-x-1">
+            <nav className="hidden lg:flex items-center space-x-1 shrink-0">
               {navTabs.map((tab) => {
                 const isActive = view === tab.id
                 return (
                   <button
                     key={tab.id}
                     onClick={() => onNavigate(tab.id)}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all duration-200 flex items-center space-x-1.5 cursor-pointer ${
+                    className={`px-2.5 xl:px-3.5 py-1.5 rounded-full text-[11px] xl:text-xs font-bold whitespace-nowrap shrink-0 transition-all duration-150 flex items-center space-x-1.5 cursor-pointer active:scale-95 ${
                       isActive
-                        ? "apple-glow-btn text-white shadow-md shadow-purple-500/25 ring-1 ring-white/20"
+                        ? "apple-glow-btn text-white shadow-md shadow-[#8B5CF6]/30 ring-1 ring-[#10B981]/40"
                         : isDark
-                          ? "text-slate-300 hover:text-white hover:bg-white/10"
+                          ? "text-slate-300 hover:text-white hover:bg-[#8B5CF6]/15"
                           : "text-slate-600 hover:text-slate-900 hover:bg-slate-200/70"
                     }`}
                   >
@@ -141,7 +141,7 @@ export function TopControlBar({
           {/* Desktop Slot Limit Badge */}
           {view === "main" && (
             <div
-              className={`hidden lg:flex px-3 py-1.5 rounded-full backdrop-blur text-xs font-black border items-center space-x-1.5 shadow-sm ${
+              className={`hidden xl:flex px-3 py-1.5 rounded-full backdrop-blur text-xs font-black border items-center space-x-1.5 shadow-sm whitespace-nowrap shrink-0 ${
                 isDark
                   ? "bg-white/10 border-white/20 text-purple-200"
                   : "bg-slate-100 border-slate-200 text-slate-700"

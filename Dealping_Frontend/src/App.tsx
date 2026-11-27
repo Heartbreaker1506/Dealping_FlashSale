@@ -8,7 +8,8 @@ import {
 } from "./components/common"
 import { AppLayout } from "./components/layout"
 import { ViewRouter } from "./components/views"
-import { AppModalsContainer } from "./components/modals"
+import { AppModalsContainer, AIChatDrawer } from "./components/modals"
+import { GlowingOrb3D } from "./components/ui"
 import {
   useToast,
   useTutorial,
@@ -21,16 +22,18 @@ import {
 } from "./hooks"
 
 export default function App() {
-  // Mặc định mở giao diện Sáng (Light Mode) tươi sáng, rõ nét; lưu lựa chọn của người dùng
+  // Mặc định mở giao diện 3D Spatial Obsidian Black (#0B0F17) + Neon Emerald (#10B981) + Tím Điện (#8B5CF6)
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
-      return localStorage.getItem("dealping_theme_v2") === "dark"
+      const saved = localStorage.getItem("dealping_theme_v3")
+      return saved !== "light"
     } catch {
-      return false
+      return true
     }
   })
 
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const [isAIChatOpen, setIsAIChatOpen] = useState(false)
   const slot1InputRef = useRef<HTMLInputElement>(null)
   const phoneScreenRef = useRef<HTMLDivElement>(null)
 
@@ -41,12 +44,12 @@ export default function App() {
     setIsDark((prev) => {
       const next = !prev
       try {
-        localStorage.setItem("dealping_theme_v2", next ? "dark" : "light")
+        localStorage.setItem("dealping_theme_v3", next ? "dark" : "light")
       } catch {}
       showToast(
-        next ? "🌙 Đã bật Chế độ Tối (Dark Mode)" : "☀️ Đã bật Chế độ Sáng (Light Mode)",
+        next ? "🌙 Đã bật Obsidian Spatial Dark Mode" : "☀️ Đã bật Chế độ Sáng (Light Mode)",
         next
-          ? "Giao diện tối dịu mắt — bấm nút ☀️ Bật Sáng ở góc phải để đổi lại."
+          ? "Giao diện Obsidian #0B0F17 — bấm nút ☀️ Bật Sáng ở góc phải để đổi lại."
           : "Giao diện sáng rõ nét — bấm nút 🌙 Bật Tối ở góc phải để đổi lại.",
         next ? "🌙" : "☀️"
       )
@@ -286,6 +289,33 @@ export default function App() {
         canLeaveFeedback={canLeaveFeedback}
         onOpenFeedback={() => setView("feedback")}
         onBlockedFeedbackClick={() => setView("feedback")}
+        onOpenAIChat={() => setIsAIChatOpen(true)}
+      />
+
+      {/* Floating 3D Glowing Orb AI Launcher */}
+      {view === "main" && !isAIChatOpen && (
+        <button
+          data-dark-surface="true"
+          type="button"
+          onClick={() => setIsAIChatOpen(true)}
+          className="fixed bottom-5 right-5 z-40 group flex items-center space-x-2 px-3 py-2 rounded-full bg-[#0B0F17]/95 border border-[#8B5CF6]/55 shadow-[0_10px_30px_rgba(139,92,246,0.45),0_0_20px_rgba(16,185,129,0.25)] backdrop-blur-xl active:scale-95 transition-all duration-150 cursor-pointer"
+          title="Mở Trợ Lý AI 3D DealPing"
+        >
+          <GlowingOrb3D size="sm" />
+          <span className="hidden sm:inline text-xs font-black text-white pr-1">
+            AI 3D
+          </span>
+        </button>
+      )}
+
+      {/* AI 3D Slide-Up Drawer */}
+      <AIChatDrawer
+        isOpen={isAIChatOpen}
+        onClose={() => setIsAIChatOpen(false)}
+        slot1={slot1}
+        slot2={slot2}
+        slot3={slot3}
+        activeSlotNum={lastActiveSlot}
       />
 
       {/* Consolidated Modals */}

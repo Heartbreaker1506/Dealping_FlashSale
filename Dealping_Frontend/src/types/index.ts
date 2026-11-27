@@ -103,6 +103,7 @@ export interface SlotItemState {
   lastChecked: string
   status: string
   advice: string
+  priceHistory?: { labels: string[]; price: number[] } | null
 }
 
 export interface ChartPoint {
