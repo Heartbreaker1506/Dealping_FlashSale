@@ -35,7 +35,7 @@ export function PushNotificationBanner({
               alt=""
               className="w-full h-full object-cover rounded-2xl"
               onError={(e) => {
-                ;(e.currentTarget as HTMLImageElement).src = DEALPING_LOGO_URI
+                ; (e.currentTarget as HTMLImageElement).src = DEALPING_LOGO_URI
               }}
             />
           ) : (
