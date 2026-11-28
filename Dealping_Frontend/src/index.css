@@ -813,3 +813,110 @@ html {
     -webkit-backdrop-filter: blur(10px) !important;
   }
 }
+
+/* ========================================================================= */
+/* DEALPING V7 MASTER: SPATIAL COSMIC CANVAS, 60FPS VOICE RINGS & 3D WHEEL   */
+/* ========================================================================= */
+.space-canvas {
+  background: radial-gradient(
+    circle at 50% 42%,
+    rgba(6, 182, 212, 0.16) 0%,
+    rgba(139, 92, 246, 0.08) 36%,
+    #060911 74%
+  );
+}
+
+@keyframes ring-expand {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(1.48);
+    opacity: 0;
+  }
+}
+
+.voice-ring {
+  animation: ring-expand 3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.voice-ring-speaking {
+  animation: ring-expand 1.1s cubic-bezier(0.16, 1, 0.3, 1) infinite !important;
+  border-color: rgba(34, 211, 238, 0.75) !important;
+}
+
+/* 3D DRUM CYLINDER ROTATION FOR FRAMELESS iOS WHEEL */
+.ios-drum-stage {
+  perspective: 520px;
+  perspective-origin: center center;
+}
+
+.ios-drum-item {
+  transition: transform 0.22s cubic-bezier(0.2, 1, 0.35, 1), opacity 0.22s ease;
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+}
+
+.glass-surface {
+  background: rgba(17, 24, 39, 0.68);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.75), inset 0 1px 1px rgba(255, 255, 255, 0.12);
+}
+
+/* WEB SPATIAL 3D: 3 KHUNG NẰM Ở LAYER VẬT LÝ PHÍA SAU (z-index: 10, translateZ âm) */
+.perspective-stage {
+  perspective: 1200px;
+}
+
+.card-behind-left {
+  transform: translate3d(-210px, 15px, -110px) rotateY(18deg) rotateZ(-2deg);
+  opacity: 0.86;
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-behind-left:hover {
+  transform: translate3d(-255px, 0px, 15px) rotateY(6deg) scale(1.03);
+  opacity: 1;
+  z-index: 50;
+  border-color: rgba(34, 211, 238, 0.55);
+  box-shadow: 0 30px 60px -10px rgba(6, 182, 212, 0.25);
+}
+
+.card-behind-right {
+  transform: translate3d(210px, 15px, -110px) rotateY(-18deg) rotateZ(2deg);
+  opacity: 0.86;
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-behind-right:hover {
+  transform: translate3d(255px, 0px, 15px) rotateY(-6deg) scale(1.03);
+  opacity: 1;
+  z-index: 50;
+  border-color: rgba(16, 185, 129, 0.55);
+  box-shadow: 0 30px 60px -10px rgba(16, 185, 129, 0.25);
+}
+
+.card-behind-top {
+  transform: translate3d(0px, -155px, -130px) rotateX(15deg);
+  opacity: 0.84;
+  transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.card-behind-top:hover {
+  transform: translate3d(0px, -185px, 15px) rotateX(4deg) scale(1.03);
+  opacity: 1;
+  z-index: 50;
+  border-color: rgba(167, 139, 250, 0.55);
+  box-shadow: 0 30px 60px -10px rgba(139, 92, 246, 0.25);
+}
+
+.tactile-btn {
+  transition: transform 0.14s cubic-bezier(0.23, 1, 0.32, 1), opacity 0.2s ease, filter 0.2s ease;
+}
+
+.tactile-btn:active {
+  transform: scale(0.96);
+}

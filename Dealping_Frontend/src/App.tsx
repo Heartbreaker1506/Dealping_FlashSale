@@ -22,10 +22,10 @@ import {
 } from "./hooks"
 
 export default function App() {
-  // Mặc định mở giao diện 3D Spatial Obsidian Black (#0B0F17) + Neon Emerald (#10B981) + Tím Điện (#8B5CF6)
+  // Mặc định mở giao diện Không gian Tối V7 (#060911)
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
-      const saved = localStorage.getItem("dealping_theme_v3")
+      const saved = localStorage.getItem("dealping_theme_v7")
       return saved !== "light"
     } catch {
       return true
@@ -44,13 +44,13 @@ export default function App() {
     setIsDark((prev) => {
       const next = !prev
       try {
-        localStorage.setItem("dealping_theme_v3", next ? "dark" : "light")
+        localStorage.setItem("dealping_theme_v7", next ? "dark" : "light")
       } catch {}
       showToast(
-        next ? "🌙 Đã bật Obsidian Spatial Dark Mode" : "☀️ Đã bật Chế độ Sáng (Light Mode)",
+        next ? "🌙 Đã bật Không gian Tối (#060911)" : "☀️ Đã bật Chế độ Sáng (Light Mode)",
         next
-          ? "Giao diện Obsidian #0B0F17 — bấm nút ☀️ Bật Sáng ở góc phải để đổi lại."
-          : "Giao diện sáng rõ nét — bấm nút 🌙 Bật Tối ở góc phải để đổi lại.",
+          ? "Giao diện chuẩn DealPing V7 — bấm nút Sáng ở góc phải để đổi lại."
+          : "Giao diện sáng rõ nét — bấm nút Tối ở góc phải để đổi lại.",
         next ? "🌙" : "☀️"
       )
       return next
@@ -215,6 +215,8 @@ export default function App() {
           setIsMenuOpen(false)
           setView(newView)
         }}
+        onToggleMenu={() => setIsMenuOpen((prev) => !prev)}
+        onOpenAIChat={() => setIsAIChatOpen(true)}
       />
 
       {/* View Router */}
@@ -292,13 +294,13 @@ export default function App() {
         onOpenAIChat={() => setIsAIChatOpen(true)}
       />
 
-      {/* Floating 3D Glowing Orb AI Launcher */}
-      {view === "main" && !isAIChatOpen && (
+      {/* Floating AI 3D Launcher (shown only outside main V7 stage so Bé Ping Visor owns MainView center cleanly) */}
+      {view !== "main" && !isAIChatOpen && (
         <button
           data-dark-surface="true"
           type="button"
           onClick={() => setIsAIChatOpen(true)}
-          className="fixed bottom-5 right-5 z-40 group flex items-center space-x-2 px-3 py-2 rounded-full bg-[#0B0F17]/95 border border-[#8B5CF6]/55 shadow-[0_10px_30px_rgba(139,92,246,0.45),0_0_20px_rgba(16,185,129,0.25)] backdrop-blur-xl active:scale-95 transition-all duration-150 cursor-pointer"
+          className="fixed bottom-5 right-5 z-40 group flex items-center space-x-2 px-3 py-2 rounded-full bg-[#070A12]/95 border border-cyan-400/40 shadow-[0_10px_30px_rgba(6,182,212,0.35)] backdrop-blur-xl active:scale-95 transition-all duration-150 cursor-pointer"
           title="Mở Trợ Lý AI 3D DealPing"
         >
           <GlowingOrb3D size="sm" />
@@ -355,9 +357,9 @@ export default function App() {
         showToast={showToast}
       />
 
-      {/* Global Menu Popup (For views other than main) */}
+      {/* Global Menu Popup */}
       <MenuPopup
-        isOpen={isMenuOpen && view !== "main"}
+        isOpen={isMenuOpen}
         onClose={() => setIsMenuOpen(false)}
         currentView={view}
         onNavigate={setView}
@@ -371,7 +373,7 @@ export default function App() {
           setIsMenuOpen(false)
           restartTutorial()
         }}
-        className="absolute top-[140px] right-5"
+        className="absolute top-[64px] right-4 z-50"
       />
     </AppLayout>
   )
