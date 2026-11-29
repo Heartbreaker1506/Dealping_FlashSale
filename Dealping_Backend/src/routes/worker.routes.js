@@ -10,10 +10,10 @@ const IN_FLIGHT_TTL_MS = 15 * 1000;
 // Hàng đợi các link Shopee đang chờ máy trạm Kiệt/Quân/Huy đọc DOM
 // Lưu trong RAM để phản hồi siêu tốc độ (0.01 giây), không cần query DB nặng
 const pendingQueue = [];
-const processedVoucherCache = new Map(); // itemId -> { voucherPrice, detectedPrice, originalStrikePrice, productName, imageUrl, variants, originalPrice, capturedAt }
+const processedVoucherCache = new Map(); // itemId -> { voucherPrice, detectedPrice, originalStrikePrice, productName, imageUrl, variants, originalPrice, min90dPrice, median90dPrice, max90dPrice, capturedAt }
 const inFlightItems = new Map(); // itemId -> timestamp đang được máy trạm mở tab quét trong vòng 15s qua
 const itemWaiters = new Map(); // itemId -> Set<function(workerData)> (Gom trùng: các request cùng chờ chung 1 tab đang mở)
-const productMetaCache = new Map(); // itemId -> { productName, imageUrl, variants, originalPrice }
+const productMetaCache = new Map(); // itemId -> { productName, imageUrl, variants, originalPrice, min90dPrice, median90dPrice, max90dPrice }
 
 function isItemInFlight(itemId) {
   if (!itemId) return false;
@@ -57,6 +57,9 @@ function getCachedVoucherData(itemId) {
       imageUrl: item.imageUrl || meta.imageUrl || null,
       variants: item.variants && item.variants.length > 0 ? item.variants : meta.variants || [],
       originalPrice: item.originalPrice || meta.originalPrice || null,
+      min90dPrice: item.min90dPrice ?? meta.min90dPrice ?? null,
+      median90dPrice: item.median90dPrice ?? meta.median90dPrice ?? null,
+      max90dPrice: item.max90dPrice ?? meta.max90dPrice ?? null,
     };
   }
   return item;
@@ -79,6 +82,9 @@ function updateCachedProductMeta(itemId, meta = {}) {
         ? meta.variants
         : prevMeta.variants || [],
     originalPrice: meta.originalPrice || prevMeta.originalPrice || null,
+    min90dPrice: meta.min90dPrice ?? prevMeta.min90dPrice ?? null,
+    median90dPrice: meta.median90dPrice ?? prevMeta.median90dPrice ?? null,
+    max90dPrice: meta.max90dPrice ?? prevMeta.max90dPrice ?? null,
   };
   productMetaCache.set(idStr, nextMeta);
 
@@ -93,6 +99,9 @@ function updateCachedProductMeta(itemId, meta = {}) {
           ? existingVoucher.variants
           : nextMeta.variants,
       originalPrice: existingVoucher.originalPrice || nextMeta.originalPrice,
+      min90dPrice: existingVoucher.min90dPrice ?? nextMeta.min90dPrice,
+      median90dPrice: existingVoucher.median90dPrice ?? nextMeta.median90dPrice,
+      max90dPrice: existingVoucher.max90dPrice ?? nextMeta.max90dPrice,
     });
   }
 }

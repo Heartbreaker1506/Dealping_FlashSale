@@ -27,8 +27,9 @@ model User {
   referralCode   String?  @unique @map("referral_code")
   referredBy     String?  @map("referred_by")
 
-  trackingItems TrackingItem[]
-  notifications Notification[]
+  trackingItems  TrackingItem[]
+  notifications  Notification[]
+  cashbackOrders CashbackOrder[]
 
   @@map("users")
 }
@@ -115,4 +116,26 @@ model ShopeeProductCache {
   updatedAt   DateTime @default(now()) @updatedAt
 
   @@map("shopee_product_cache")
+}
+
+model CashbackOrder {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  trackingId     String?  @map("tracking_id")
+  orderId        String   @unique @map("order_id")
+  itemId         BigInt?  @map("item_id")
+  productName    String?  @map("product_name")
+  productUrl     String?  @map("product_url")
+  affiliateUrl   String?  @map("affiliate_url")
+  cashbackAmount Decimal  @map("cashback_amount") @db.Decimal(12, 2)
+  commissionRaw  Decimal? @map("commission_raw") @db.Decimal(12, 2)
+  isXtra         Boolean  @default(false) @map("is_xtra")
+  status         String   @default("PENDING")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@map("cashback_orders")
 }

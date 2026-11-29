@@ -3,6 +3,188 @@ const prisma = require("../config/prisma");
 const { getCachedVoucherPrice, updateCachedProductMeta } = require("../routes/worker.routes");
 
 /**
+ * Các hàm toán học tính Min, Max, Median (Trung vị) 90 ngày
+ * Port trực tiếp từ Source_mẫu: KhoiCanDev/beecost-firefox-extension (utils/math.ts)
+ */
+function findMedian(numbers) {
+  if (!Array.isArray(numbers) || numbers.length === 0) return null;
+  const sorted = numbers.slice().sort((a, b) => a - b);
+  const middleIndex = Math.floor(sorted.length / 2);
+
+  if (sorted.length % 2 === 0) {
+    return Math.round((sorted[middleIndex - 1] + sorted[middleIndex]) / 2);
+  } else {
+    return Math.round(sorted[middleIndex]);
+  }
+}
+
+function findMinMax(prices) {
+  if (!Array.isArray(prices) || prices.length === 0) {
+    return { foundMinPrice: null, foundMaxPrice: null };
+  }
+  let foundMinPrice = prices[0];
+  let foundMaxPrice = foundMinPrice;
+  for (let i = 1; i < prices.length; i++) {
+    const price = prices[i];
+    if (price > foundMaxPrice) {
+      foundMaxPrice = price;
+    }
+    if (price < foundMinPrice) {
+      foundMinPrice = price;
+    }
+  }
+  return { foundMinPrice, foundMaxPrice };
+}
+
+function findMin(prices) {
+  if (!Array.isArray(prices) || prices.length === 0) return null;
+  let foundMinPrice = prices[0];
+  for (let i = 1; i < prices.length; i++) {
+    const price = prices[i];
+    if (price < foundMinPrice) {
+      foundMinPrice = price;
+    }
+  }
+  return foundMinPrice;
+}
+
+/**
+ * Gọi thẳng API gốc của BeeCost (apiv3.beecost.vn) lấy lịch sử giá 90 ngày
+ * Port từ Source_mẫu: KhoiCanDev/beecost-firefox-extension (popup.svelte)
+ * Có fallback sang AddLiveTag price-tracking/history.php nếu BeeCost chưa có sản phẩm.
+ */
+async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice = 0 } = {}) {
+  let prices = [];
+  let timestamps = [];
+
+  const cleanUrl = productUrl
+    ? productUrl.split("?")[0]
+    : itemId && shopId
+    ? `https://shopee.vn/product/${shopId}/${itemId}`
+    : null;
+
+  const beecostHeaders = {
+    Accept: "application/json",
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+  };
+
+  // 1. Thử gọi trực tiếp apiv3.beecost.vn theo quy trình 2 bước của KhoiCanDev/beecost-firefox-extension
+  if (cleanUrl) {
+    try {
+      const searchUrl = `https://apiv3.beecost.vn/search/product?product_url=${encodeURIComponent(
+        cleanUrl
+      )}`;
+      const searchRes = await axios.get(searchUrl, {
+        headers: beecostHeaders,
+        timeout: 4000,
+      });
+
+      const productBase = searchRes.data?.data?.product_base;
+      const productId =
+        productBase?.product_base_id ||
+        (itemId && shopId ? `1__${itemId}__${shopId}` : null);
+      const productPrice = productBase?.price || currentPrice || 0;
+
+      if (productId) {
+        const historyUrl = `https://apiv3.beecost.vn/product/history_price?product_base_id=${encodeURIComponent(
+          productId
+        )}&price_current=${encodeURIComponent(productPrice)}`;
+        const historyRes = await axios.get(historyUrl, {
+          headers: beecostHeaders,
+          timeout: 4000,
+        });
+
+        const itemHistory = historyRes.data?.data?.product_history_data?.item_history;
+        if (itemHistory && Array.isArray(itemHistory.price) && itemHistory.price.length > 0) {
+          prices = itemHistory.price;
+          timestamps = Array.isArray(itemHistory.price_ts) ? itemHistory.price_ts : [];
+        }
+      }
+    } catch (beecostErr) {
+      // Nếu bước 1 search/product lỗi nhưng có itemId + shopId, thử gọi thẳng history_price với 1__{itemId}__{shopId}
+      if (itemId && shopId && prices.length === 0) {
+        try {
+          const fallbackBaseId = `1__${itemId}__${shopId}`;
+          const historyUrl = `https://apiv3.beecost.vn/product/history_price?product_base_id=${encodeURIComponent(
+            fallbackBaseId
+          )}&price_current=${encodeURIComponent(currentPrice || 0)}`;
+          const historyRes = await axios.get(historyUrl, {
+            headers: beecostHeaders,
+            timeout: 3500,
+          });
+          const itemHistory = historyRes.data?.data?.product_history_data?.item_history;
+          if (itemHistory && Array.isArray(itemHistory.price) && itemHistory.price.length > 0) {
+            prices = itemHistory.price;
+            timestamps = Array.isArray(itemHistory.price_ts) ? itemHistory.price_ts : [];
+          }
+        } catch (e) {}
+      }
+    }
+  }
+
+  // 2. Fallback sang kho lịch sử giá 90 ngày của AddLiveTag (Source_mẫu bcat95/shopee-aff) nếu BeeCost không có data
+  if (prices.length === 0 && itemId) {
+    try {
+      const historyData = await fetchPriceHistory(itemId);
+      if (historyData && Array.isArray(historyData.price) && historyData.price.length > 0) {
+        prices = historyData.price;
+      }
+    } catch (e) {}
+  }
+
+  // Lọc các mức giá hợp lệ (> 0) trong 90 ngày gần nhất
+  let validPrices = [];
+  if (prices.length > 0) {
+    const ninetyDaysAgoMs = Date.now() - 90 * 24 * 60 * 60 * 1000;
+    if (timestamps.length === prices.length) {
+      const recentPrices = [];
+      for (let i = 0; i < prices.length; i++) {
+        const p = Number(prices[i]);
+        const ts = Number(timestamps[i]);
+        if (p > 0) {
+          const tsMs = ts < 1e12 ? ts * 1000 : ts;
+          if (!tsMs || tsMs >= ninetyDaysAgoMs) {
+            recentPrices.push(p);
+          }
+        }
+      }
+      validPrices = recentPrices.length > 0 ? recentPrices : prices.map(Number).filter((p) => p > 0);
+    } else {
+      validPrices = prices.map(Number).filter((p) => p > 0);
+    }
+  }
+
+  if (validPrices.length === 0) {
+    return {
+      min90dPrice: null,
+      median90dPrice: null,
+      max90dPrice: null,
+      isFakeSale: false,
+    };
+  }
+
+  const min90dPrice = findMin(validPrices);
+  const median90dPrice = findMedian(validPrices);
+  const { foundMaxPrice: max90dPrice } = findMinMax(validPrices);
+
+  const effectiveCurrent = Number(currentPrice) || 0;
+  const isFakeSale = Boolean(
+    effectiveCurrent > 0 &&
+      median90dPrice &&
+      median90dPrice > 0 &&
+      effectiveCurrent > median90dPrice * 1.15
+  );
+
+  return {
+    min90dPrice,
+    median90dPrice,
+    max90dPrice,
+    isFakeSale,
+  };
+}
+
+/**
  * Lấy giá và thông tin sản phẩm Shopee qua AddLiveTag API
  * @param {string|number} itemId 
  * @param {string|number} shopId 
@@ -35,10 +217,11 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
     const priceVal = product.price;
 
     if (product && (priceVal !== undefined || name)) {
-      // Ưu tiên: giá Flash Sale -> giá đáy (minPrice) trong priceStats -> price gốc
+      // Sửa bug bắt giá mồi Shopee: Đổi thứ tự ưu tiên thành parseFloat(priceVal) || parseFloat(minPrice)
       const minPrice =
         product.priceStats && product.priceStats.minPrice > 0 ? product.priceStats.minPrice : null;
-      const price = parseFloat(product.flashSalePrice) || parseFloat(minPrice) || parseFloat(priceVal) || 0;
+      const price =
+        parseFloat(product.flashSalePrice) || parseFloat(priceVal) || parseFloat(minPrice) || 0;
       const productName = name || "Sản phẩm Shopee";
       const imageUrl = product.imageUrl || product.image || product.image_url || null;
 
@@ -96,6 +279,13 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
       const finalVariants =
         variants.length > 0 ? variants : product.variants || product.tier_variations || [];
 
+      // Bóc dữ liệu Hoa hồng Xtra từ bcat95/shopee-aff (product-data-api.md)
+      const apiIsXtra = Boolean(product.isXtra || product.hasSellerCommission);
+      const apiSellerComFinal = Number(product.sellerComFinal) || 0;
+      const apiShopeeComFinal = Number(product.shopeeComFinal) || 0;
+      const apiTotalCommission =
+        Number(product.commission) || apiSellerComFinal + apiShopeeComFinal;
+
       updateCachedProductMeta(itemId, {
         productName,
         imageUrl,
@@ -110,12 +300,22 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
         voucherPrice: hasFreshVoucher ? cachedVoucherPrice : null,
         productName: productName,
         imageUrl: imageUrl,
-        isXtra: hasFreshVoucher,
+        shopId: product.shopId || shopId || null,
+        shopName: product.shopName || null,
+        rating: product.rating || null,
+        sales: product.sales || 0,
+        isXtra: hasFreshVoucher || apiIsXtra,
         sellerComFinal:
-          hasFreshVoucher && price > cachedVoucherPrice ? price - cachedVoucherPrice : 0,
+          apiSellerComFinal > 0
+            ? apiSellerComFinal
+            : hasFreshVoucher && price > cachedVoucherPrice
+            ? price - cachedVoucherPrice
+            : 0,
+        shopeeComFinal: apiShopeeComFinal,
+        commission: apiTotalCommission,
         variants: finalVariants,
         flashSalePrice: parseFloat(product.flashSalePrice) || null,
-        cashbackCommission: 0,
+        cashbackCommission: apiTotalCommission,
         discountCodes: [],
       };
     }
@@ -212,11 +412,11 @@ async function fetchBatchPrices(itemIds) {
         if (item && itemId) {
           const priceVal = item.price;
           const name = item.productName || item.name;
-          // Ưu tiên: giá Flash Sale -> giá đáy (minPrice) trong priceStats -> price gốc
+          // Sửa bug bắt giá mồi Shopee: Đổi thứ tự ưu tiên thành parseFloat(priceVal) || parseFloat(minPrice)
           const minPrice =
             item.priceStats && item.priceStats.minPrice > 0 ? item.priceStats.minPrice : null;
           const price =
-            parseFloat(item.flashSalePrice) || parseFloat(minPrice) || parseFloat(priceVal) || 0;
+            parseFloat(item.flashSalePrice) || parseFloat(priceVal) || parseFloat(minPrice) || 0;
           const productName = name || "Sản phẩm Shopee";
           const imageUrl = item.imageUrl || item.image || item.image_url || null;
 
@@ -240,6 +440,9 @@ async function fetchBatchPrices(itemIds) {
                 : item.latestPriceHistory?.originalPrice || priceVal
             ) || price;
 
+          const apiIsXtra = Boolean(item.isXtra || item.hasSellerCommission);
+          const apiSellerComFinal = Number(item.sellerComFinal) || 0;
+
           resultMap[itemId.toString()] = {
             price: effectivePrice,
             currentPrice: effectivePrice,
@@ -247,9 +450,13 @@ async function fetchBatchPrices(itemIds) {
             voucherPrice: hasFreshVoucher ? cachedVoucherPrice : null,
             productName: productName,
             imageUrl: imageUrl,
-            isXtra: hasFreshVoucher,
+            isXtra: hasFreshVoucher || apiIsXtra,
             sellerComFinal:
-              hasFreshVoucher && price > cachedVoucherPrice ? price - cachedVoucherPrice : 0,
+              apiSellerComFinal > 0
+                ? apiSellerComFinal
+                : hasFreshVoucher && price > cachedVoucherPrice
+                ? price - cachedVoucherPrice
+                : 0,
             variants: variants,
             flashSalePrice: parseFloat(item.flashSalePrice) || null,
           };
@@ -309,7 +516,7 @@ async function fetchBatchPrices(itemIds) {
 }
 
 /**
- * Lấy lịch sử giá để vẽ biểu đồ
+ * Lấy lịch sử giá để vẽ biểu đồ (từ data.addlivetag.com/price-tracking/history.php)
  * @param {string|number} itemId 
  * @returns {Promise<Object>} { labels: [], price: [] }
  */
@@ -327,8 +534,13 @@ async function fetchPriceHistory(itemId) {
 
     if (response.data) {
       const data = response.data.data || response.data;
-      const labels = data.labels || [];
-      const price = data.price || [];
+      // Hỗ trợ cả cấu trúc items[0].price.chart (theo docs/price-history-api.md) và cấu trúc phẳng
+      const chartNode =
+        data?.items?.[0]?.price?.chart ||
+        data?.price?.chart ||
+        data;
+      const labels = chartNode?.labels || [];
+      const price = chartNode?.price || [];
 
       if (labels.length > 0 && price.length > 0) {
         return { labels, price };
@@ -340,4 +552,12 @@ async function fetchPriceHistory(itemId) {
   return { labels: [], price: [] };
 }
 
-module.exports = { fetchCurrentPrice, fetchBatchPrices, fetchPriceHistory };
+module.exports = {
+  fetchCurrentPrice,
+  fetchBatchPrices,
+  fetchPriceHistory,
+  fetchBeeCost90dStats,
+  findMedian,
+  findMin,
+  findMinMax,
+};

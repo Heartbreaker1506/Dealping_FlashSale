@@ -9,6 +9,8 @@ const notificationRoutes = require("./routes/notification.routes");
 const dealRoutes = require("./routes/deal.routes");
 const feedbackRoutes = require("./routes/feedback.routes");
 const workerRoutes = require("./routes/worker.routes");
+const aiRoutes = require("./routes/ai.routes");
+const cashbackRoutes = require("./routes/cashback.routes");
 const firebaseAdmin = require("./config/firebase");
 
 const app = express();
@@ -25,6 +27,8 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/deals", dealRoutes);
 app.use("/api/feedback", feedbackRoutes);
 app.use("/api/worker", workerRoutes);
+app.use("/api/ai", aiRoutes);
+app.use("/api/cashback", cashbackRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
