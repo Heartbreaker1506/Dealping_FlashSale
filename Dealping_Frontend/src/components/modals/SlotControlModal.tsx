@@ -175,8 +175,8 @@ export function SlotControlModal({
                     🟢 Đáy lịch sử 90 ngày
                   </span>
                 ) : (
-                  <span className="px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300 border border-violet-500/40 text-[9.5px] font-bold">
-                    🟣 Vùng giá trung bình 90d
+                  <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9.5px] font-bold">
+                    🟠 Cao hơn đáy 90 ngày — Chưa nên mua vội
                   </span>
                 )}
               </div>

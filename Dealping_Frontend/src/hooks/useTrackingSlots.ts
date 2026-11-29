@@ -52,6 +52,53 @@ const createInitialSlotState = (defaultName = ""): SlotItemState => ({
   priceHistory: null,
 })
 
+const buildMockInspectFallback = (
+  cleanUrl: string,
+  prev: SlotItemState,
+  slotNum: number
+): Partial<SlotItemState> => {
+  const mockName =
+    urlParserService.extractCleanProductName(cleanUrl) ||
+    `Sản phẩm Slot 0${slotNum}`
+  const mockCurrent = 106650
+  const mockPeak = 137000
+  const mockBottom = 79650
+  const mockTarget = pricingService.calculateDefaultTarget(
+    mockCurrent,
+    mockPeak,
+    null
+  )
+
+  return {
+    input: cleanUrl,
+    expanded: true,
+    previewName: mockName,
+    productName: prev.active ? mockName : prev.productName,
+    basePrice: mockCurrent,
+    originalPrice: mockPeak,
+    previewPrice: pricingService.formatVND(mockCurrent),
+    voucherPrice: null,
+    imageUrl: prev.imageUrl,
+    affiliateUrl: prev.affiliateUrl || cleanUrl,
+    targetPrice: pricingService.formatInputNumber(mockTarget),
+    priceHistory: {
+      labels: [
+        "90d trước",
+        "60d trước",
+        "45d trước",
+        "30d trước",
+        "14d trước",
+        "7d trước",
+        "Hôm nay",
+      ],
+      price: [mockPeak, 129000, 98000, mockBottom, 89000, 112000, mockCurrent],
+    },
+    advice:
+      "Đang dùng dữ liệu mô phỏng (Đáy 79.650đ - Nay 106.650đ - Đỉnh 137.000đ) để bạn test mượt luồng Soi Giá.",
+    previewLoading: false,
+  }
+}
+
 export function useTrackingSlots(
   showToast: (title: string, msg: string, icon?: string) => void,
   onTargetHit?: (item: any, slotNum: number) => void
@@ -353,10 +400,28 @@ export function useTrackingSlots(
             ? data.productName
             : urlParserService.extractCleanProductName(cleanUrl)
 
-        const rawPrice = Number(data.price) || Number(data.currentPrice) || 0
-        let origPrice = Number(data.originalPrice) || Number(data.original_price) || rawPrice
+        const resolvedRawPrice = Number(data.price) || Number(data.currentPrice) || 0
         const initialVoucher =
           data.voucherPrice && Number(data.voucherPrice) > 0 ? Number(data.voucherPrice) : null
+
+        // Mock Data fallback when Backend hasn't returned live price (prevents stuck loading spinner)
+        if (resolvedRawPrice <= 0 && !initialVoucher) {
+          const mockFields = buildMockInspectFallback(cleanUrl, targetSlot, slotNum)
+          const mockState: SlotItemState = {
+            ...targetSlot,
+            ...mockFields,
+          }
+          setSlot((prev) => ({ ...prev, ...mockFields }))
+          showToast(
+            "⚡ Dùng dữ liệu Soi Giá dự phòng",
+            "Đáy 79.650đ • Nay 106.650đ • Đỉnh 137.000đ (Backend đang đồng bộ)",
+            "📊"
+          )
+          return mockState
+        }
+
+        const rawPrice = resolvedRawPrice
+        let origPrice = Number(data.originalPrice) || Number(data.original_price) || rawPrice
         if (initialVoucher && origPrice <= initialVoucher) {
           origPrice = Math.round((initialVoucher / 0.85) / 1000) * 1000
         }
@@ -462,21 +527,20 @@ export function useTrackingSlots(
 
         return updatedState
       } catch {
-        const fallbackName = urlParserService.extractCleanProductName(cleanUrl)
+        const mockFields = buildMockInspectFallback(cleanUrl, targetSlot, slotNum)
         const fallbackState: SlotItemState = {
           ...targetSlot,
-          input: cleanUrl,
-          expanded: true,
-          previewName: fallbackName,
-          previewLoading: false,
+          ...mockFields,
         }
         setSlot((prev) => ({
           ...prev,
-          input: cleanUrl,
-          expanded: true,
-          previewName: fallbackName,
-          previewLoading: false,
+          ...mockFields,
         }))
+        showToast(
+          "⚡ Dùng dữ liệu Soi Giá dự phòng",
+          "Đáy 79.650đ • Nay 106.650đ • Đỉnh 137.000đ (Backend đang đồng bộ)",
+          "📊"
+        )
         return fallbackState
       }
     },

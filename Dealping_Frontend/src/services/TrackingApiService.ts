@@ -82,11 +82,15 @@ export class TrackingApiService {
     }
 
     try {
-      const response = await fetch(`${this.baseUrl}/api/tracking-items`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      })
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/tracking-items`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+        5000
+      )
 
       if (response.ok) {
         const json = await response.json()
@@ -105,11 +109,15 @@ export class TrackingApiService {
     // Fallback 1: Local backend if dev is active
     if (!this.baseUrl.includes("localhost")) {
       try {
-        const localRes = await fetch("http://localhost:3000/api/tracking-items", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        })
+        const localRes = await this.fetchWithTimeout(
+          "http://localhost:3000/api/tracking-items",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          },
+          2500
+        )
         if (localRes.ok) {
           const json = await localRes.json()
           saveLocalBackup(
@@ -167,16 +175,34 @@ export class TrackingApiService {
     }
   }
 
+  private async fetchWithTimeout(
+    url: string,
+    init: RequestInit = {},
+    timeoutMs = 4500
+  ): Promise<Response> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      return await fetch(url, { ...init, signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   /**
    * Fetches product preview data (title, prices, images, variants)
    */
   public async fetchPreview(url: string): Promise<any> {
     try {
-      const response = await fetch(`${this.baseUrl}/api/tracking-items/preview`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ shopeeUrl: url, url }),
-      })
+      const response = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/tracking-items/preview`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ shopeeUrl: url, url }),
+        },
+        4500
+      )
       if (response.ok) {
         const result = await response.json()
         if (
@@ -203,6 +229,7 @@ export class TrackingApiService {
       imageUrl: null,
       affiliateUrl: url,
       variants: [],
+      isFallback: true,
     }
   }
 
@@ -400,7 +427,11 @@ export class TrackingApiService {
    */
   public async fetchPriceHistory(itemId: string | number): Promise<any> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/deals/history/${itemId}`)
+      const res = await this.fetchWithTimeout(
+        `${this.baseUrl}/api/deals/history/${itemId}`,
+        {},
+        3500
+      )
       if (res.ok) {
         const json = await res.json()
         return json?.data || null
