@@ -43,6 +43,7 @@ export interface BePingVoiceState {
     displayPrompt?: string,
     subHintText?: string
   ) => void
+  setPromptDisplay: (displayPrompt: string, subHintText?: string) => void
   triggerWelcomeSpeech: () => void
   pulseAura: (durationMs?: number) => void
 }
@@ -121,6 +122,18 @@ export function useBePingVoice(): BePingVoiceState {
     [clearEndTimer, pulseAura]
   )
 
+  const setPromptDisplay = useCallback(
+    (displayPrompt: string, subHintText?: string) => {
+      setPromptText(
+        displayPrompt.startsWith('"') ? displayPrompt : `"${displayPrompt}"`
+      )
+      if (subHintText !== undefined) {
+        setSubHint(subHintText)
+      }
+    },
+    []
+  )
+
   const triggerWelcomeSpeech = useCallback(() => {
     speakWithLipSync(
       "Hôm nay bạn cần mua món gì? Bạn có muốn DealPing lọc ra các shop năm sao giá tốt nhất cho bạn không?",
@@ -145,6 +158,7 @@ export function useBePingVoice(): BePingVoiceState {
     subHint,
     wordPulseBoostRef,
     speakWithLipSync,
+    setPromptDisplay,
     triggerWelcomeSpeech,
     pulseAura,
   }

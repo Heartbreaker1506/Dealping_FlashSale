@@ -225,8 +225,11 @@ export function useTrackingSlots(
               // (xảy ra khi rất đông người cùng dán link một lúc làm hàng đợi quá 4.0s),
               // cho App đặt setTimeout sau 2.5s và 5s gọi nhẹ vào GET /api/tracking-items/live-voucher/:itemId.
               // Hễ có detectedPrice mới trả về là tự động cập nhật lại voucherPrice, basePrice và Nấc 1, Nấc 2 ngay trên màn hình!
-              const idMatch = currentInput.match(/-i\.(\d+)\.(\d+)/) || currentInput.match(/\/product\/(\d+)\/(\d+)/)
-              const resolvedItemId = data.itemId || (idMatch ? idMatch[2] : null)
+              const resolvedItemId =
+                data.itemId ||
+                urlParserService.extractShopeeItemId(
+                  data.resolvedUrl || data.affiliateUrl || currentInput
+                )
 
               // Tải song song lịch sử giá 90 ngày làm bằng chứng giá gốc
               if (resolvedItemId) {
@@ -296,15 +299,189 @@ export function useTrackingSlots(
   // Input change
   const handleInputChange = (slotNum: number, v: string) => {
     setLastActiveSlot(slotNum)
-    const updater = (prev: SlotItemState) => ({
-      ...prev,
-      input: v,
-      expanded: v.length > 5,
-    })
+    const clean = v.includes("http") ? urlParserService.extractUrl(v) : v
+    const updater = (prev: SlotItemState): SlotItemState => {
+      const urlChanged = prev.input !== clean
+      return {
+        ...prev,
+        input: clean,
+        expanded: clean.length > 5,
+        ...(urlChanged && prev.active
+          ? {
+              active: false,
+              itemId: null,
+              priceHistory: null,
+              productName: `Món ${slotNum} đang theo dõi`,
+              productPrice: "",
+            }
+          : {}),
+      }
+    }
     if (slotNum === 1) setSlot1(updater)
     else if (slotNum === 2) setSlot2(updater)
     else setSlot3(updater)
   }
+
+  // Explicit Soi Giá action: fetches /preview + /deals/history/:itemId and /live-voucher immediately
+  const handleInspectPrice = useCallback(
+    async (slotNum: number, overrideUrl?: string): Promise<SlotItemState | null> => {
+      const targetSlot = slotNum === 2 ? slot2 : slotNum === 3 ? slot3 : slot1
+      const setSlot = slotNum === 2 ? setSlot2 : slotNum === 3 ? setSlot3 : setSlot1
+      const rawUrl = (overrideUrl ?? targetSlot.input).trim()
+      const cleanUrl = urlParserService.extractUrl(rawUrl)
+
+      if (!cleanUrl || !cleanUrl.startsWith("http")) {
+        showToast("⚠️ Link chưa hợp lệ", "Hãy dán link Shopee, TikTok hoặc Lazada để Soi Giá!", "⚠️")
+        return null
+      }
+
+      setLastActiveSlot(slotNum)
+      setSlot((prev) => ({
+        ...prev,
+        input: cleanUrl,
+        expanded: true,
+        previewLoading: true,
+        ...(prev.input !== cleanUrl ? { active: false, itemId: null, priceHistory: null } : {}),
+      }))
+
+      try {
+        const data = await trackingApiService.fetchPreview(cleanUrl)
+        const pName =
+          data.productName &&
+          !data.productName.includes("Không thể lấy") &&
+          !data.productName.includes("Could not get")
+            ? data.productName
+            : urlParserService.extractCleanProductName(cleanUrl)
+
+        const rawPrice = Number(data.price) || Number(data.currentPrice) || 0
+        let origPrice = Number(data.originalPrice) || Number(data.original_price) || rawPrice
+        const initialVoucher =
+          data.voucherPrice && Number(data.voucherPrice) > 0 ? Number(data.voucherPrice) : null
+        if (initialVoucher && origPrice <= initialVoucher) {
+          origPrice = Math.round((initialVoucher / 0.85) / 1000) * 1000
+        }
+        const effectivePrice = initialVoucher || rawPrice
+        const autoTarget = pricingService.calculateDefaultTarget(
+          effectivePrice,
+          origPrice,
+          initialVoucher
+        )
+
+        let firstVariant = ""
+        let variantOptions: any[] = []
+        if (data.variants && Array.isArray(data.variants)) {
+          variantOptions = data.variants
+          if (variantOptions.length > 0) {
+            firstVariant =
+              typeof variantOptions[0] === "string"
+                ? variantOptions[0]
+                : variantOptions[0].name || variantOptions[0].value || variantOptions[0][0] || ""
+          }
+        }
+
+        const resolvedItemId =
+          data.itemId ||
+          urlParserService.extractShopeeItemId(
+            data.resolvedUrl || data.affiliateUrl || cleanUrl
+          )
+
+        let resolvedHistory: { labels: string[]; price: number[] } | null = null
+        if (resolvedItemId) {
+          try {
+            const hist = await trackingApiService.fetchPriceHistory(String(resolvedItemId))
+            if (hist?.labels?.length > 0 && hist?.price?.length > 0) {
+              resolvedHistory = hist
+            }
+          } catch {}
+        }
+
+        const nextPreviewFields: Partial<SlotItemState> = {
+          input: cleanUrl,
+          expanded: true,
+          previewName: pName,
+          productName: targetSlot.active ? pName : targetSlot.productName,
+          basePrice: rawPrice,
+          originalPrice: origPrice,
+          previewPrice: pricingService.formatVND(rawPrice),
+          voucherPrice: initialVoucher,
+          imageUrl: data.imageUrl || targetSlot.imageUrl,
+          affiliateUrl: data.affiliateUrl || data.offerLink || targetSlot.affiliateUrl,
+          targetPrice: pricingService.formatInputNumber(autoTarget),
+          variantOptions,
+          variant: firstVariant || targetSlot.variant,
+          priceHistory: resolvedHistory || targetSlot.priceHistory,
+          previewLoading: false,
+        }
+
+        const updatedState: SlotItemState = {
+          ...targetSlot,
+          ...nextPreviewFields,
+        }
+
+        setSlot((prev) => ({
+          ...prev,
+          ...nextPreviewFields,
+          imageUrl: data.imageUrl || prev.imageUrl,
+          affiliateUrl: data.affiliateUrl || data.offerLink || prev.affiliateUrl,
+          variant: firstVariant || prev.variant,
+          priceHistory: resolvedHistory || prev.priceHistory,
+        }))
+
+        // Background live-voucher refinement if Shopee queue is busy
+        if ((data.voucherPending || !initialVoucher) && resolvedItemId) {
+          const pollVoucher = async () => {
+            try {
+              const res = await trackingApiService.fetchLiveVoucher(String(resolvedItemId))
+              const detected = Number(res.detectedPrice || res.voucherPrice)
+              if (detected && detected > 0) {
+                setSlot((prev) => {
+                  if (prev.input !== cleanUrl) return prev
+                  let effectiveOrig = prev.originalPrice || origPrice || detected
+                  if (effectiveOrig <= detected) {
+                    effectiveOrig = Math.round((detected / 0.85) / 1000) * 1000
+                  }
+                  const newTarget = pricingService.calculateDefaultTarget(
+                    detected,
+                    effectiveOrig,
+                    detected
+                  )
+                  return {
+                    ...prev,
+                    voucherPrice: detected,
+                    basePrice: detected,
+                    originalPrice: effectiveOrig,
+                    targetPrice: pricingService.formatInputNumber(newTarget),
+                  }
+                })
+              }
+            } catch {}
+          }
+          setTimeout(pollVoucher, 2500)
+          setTimeout(pollVoucher, 5000)
+        }
+
+        return updatedState
+      } catch {
+        const fallbackName = urlParserService.extractCleanProductName(cleanUrl)
+        const fallbackState: SlotItemState = {
+          ...targetSlot,
+          input: cleanUrl,
+          expanded: true,
+          previewName: fallbackName,
+          previewLoading: false,
+        }
+        setSlot((prev) => ({
+          ...prev,
+          input: cleanUrl,
+          expanded: true,
+          previewName: fallbackName,
+          previewLoading: false,
+        }))
+        return fallbackState
+      }
+    },
+    [slot1, slot2, slot3, showToast]
+  )
 
   // Target price change
   const handleTargetPriceChange = (slotNum: number, v: string) => {
@@ -438,8 +615,8 @@ export function useTrackingSlots(
 
   // Update target price in DB
   const handleUpdateTargetPriceInDb = useCallback(
-    async (newPrice: number) => {
-      const slotNum = detailModalSlot || 1
+    async (newPrice: number, explicitSlotNum?: number) => {
+      const slotNum = explicitSlotNum || detailModalSlot || 1
       handleTargetPriceChange(slotNum, pricingService.formatInputNumber(newPrice))
 
       const itemId = slotNum === 3 ? slot3.itemId : slotNum === 2 ? slot2.itemId : slot1.itemId
@@ -534,6 +711,7 @@ export function useTrackingSlots(
     setHasEverTracked,
     activeCount,
     handleInputChange,
+    handleInspectPrice,
     handleTargetPriceChange,
     handleVariantSelect,
     handlePaste,

@@ -104,7 +104,9 @@ export function SpotlightOverlay({
     const holeW = r.width + pad * 2
     const holeH = r.height + pad * 2
     const holeBottom = holeTop + holeH
-    const tooltipTop = holeBottom + 16
+    const showAbove =
+      typeof window !== "undefined" && holeBottom + 185 > window.innerHeight
+    const tooltipTop = showAbove ? Math.max(16, holeTop - 175) : holeBottom + 16
 
     return (
       <div className="fixed inset-0 z-50 pointer-events-none overflow-hidden">
@@ -119,23 +121,23 @@ export function SpotlightOverlay({
             left: holeLeft,
             width: holeW,
             height: holeH,
-            boxShadow: `0 0 0 9999px ${backdropShadow}, 0 0 0 2.5px rgba(139,92,246,0.9), 0 0 28px 6px rgba(139,92,246,0.45)`,
+            boxShadow: `0 0 0 9999px ${backdropShadow}, 0 0 0 2.5px rgba(34,211,238,0.9), 0 0 28px 6px rgba(34,211,238,0.4)`,
           }}
         />
 
-        {/* Tooltip below the input */}
+        {/* Tooltip positioned safely above bottom bar or below upper bar */}
         <div
           className="absolute pointer-events-auto max-w-md"
           style={{
             top: tooltipTop,
-            left: Math.max(16, Math.min(holeLeft, window.innerWidth - 340)),
+            left: Math.max(16, Math.min(holeLeft, (typeof window !== "undefined" ? window.innerWidth : 400) - 340)),
             right: 16,
           }}
         >
           <div className="spotlight-card rounded-[20px] p-4 shadow-2xl relative">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-600 dark:text-purple-300">
-                Bước 1 / 3 • Dán Link Săn Deal
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-600 dark:text-cyan-300">
+                Bước 1 / 2 • Chọn Slot & Soi Giá
               </span>
               <button
                 onClick={onDone}
@@ -145,112 +147,84 @@ export function SpotlightOverlay({
               </button>
             </div>
             <p className="text-[12px] font-bold leading-snug mb-3">
-              <b>Bước 1:</b> Dán link món đồ muốn săn (Shopee, TikTok, Lazada) vào
-              ô này — hệ thống sẽ canh giá 24/7 cho bạn!
+              <b>Bước 1:</b> Chọn <b>Slot 01–03</b> bên trái, dán link Shopee vào
+              giữa rồi bấm <b>Soi Giá</b> để kiểm tra đáy 90 ngày!
             </p>
             <button
               onClick={onNext}
               className="w-full py-2.5 rounded-xl apple-glow-btn text-white font-bold text-xs active:scale-95 transition cursor-pointer"
             >
-              Tiếp theo (2/3) ➔
+              Tiếp theo (2/2) ➔
             </button>
-            {/* Arrow pointing UP to the input */}
-            <div
-              className="spotlight-arrow absolute w-0 h-0"
-              style={{
-                top: -10,
-                left: 36,
-              }}
-            />
+            {!showAbove && (
+              <div
+                className="spotlight-arrow absolute w-0 h-0"
+                style={{
+                  top: -10,
+                  left: 36,
+                }}
+              />
+            )}
           </div>
         </div>
       </div>
     )
   }
 
-  // ── STEP 2: glowing dot in radar area, tooltip below ─────────────────────
-  if (step === "radar") {
-    const fallbackTop = radarRect
-      ? radarRect.top + radarRect.height / 2 - 40
-      : 140
-    const fallbackLeft = radarRect
-      ? radarRect.left + radarRect.width / 2
-      : 160
-
-    const bTop = bubbleRect ? bubbleRect.top + bubbleRect.height / 2 : fallbackTop
-    const bLeft = bubbleRect
-      ? bubbleRect.left + bubbleRect.width / 2
-      : fallbackLeft
-
-    const bW = bubbleRect ? bubbleRect.width + 18 : 58
-    const bH = bubbleRect ? bubbleRect.height + 18 : 58
+  // ── STEP 2: spotlight Bé Ping Visor ──────────────────────────────────────
+  if (step === "radar" || step === "theme") {
+    const fallbackTop = radarRect ? radarRect.top : 140
+    const fallbackLeft = radarRect ? radarRect.left : 80
+    const rW = radarRect ? radarRect.width : 220
+    const rH = radarRect ? radarRect.height : 220
 
     return (
       <div className="fixed inset-0 z-50 pointer-events-none overflow-hidden">
         <div className="absolute inset-0 pointer-events-auto" />
 
-        {/* Cutout hole capturing the bubble */}
         <div
-          className="absolute pointer-events-none rounded-full flex items-center justify-center transition-all duration-300"
+          className="absolute pointer-events-none rounded-[28px] transition-all duration-300"
           style={{
-            top: bTop - bH / 2,
-            left: bLeft - bW / 2,
-            width: bW,
-            height: bH,
-            boxShadow: `0 0 0 9999px ${backdropShadow}, 0 0 12px 3px rgba(236,72,153,0.7), 0 0 24px 6px rgba(139,92,246,0.4)`,
-          }}
-        >
-          {!bubbleRect && (
-            <div className="w-10 h-10 rounded-full bg-white/30 backdrop-blur-sm border border-white/60 flex items-center justify-center animate-bounce">
-              <span className="text-xl">🎁</span>
-            </div>
-          )}
-        </div>
-
-        {/* Arrow line from dot down to tooltip */}
-        <div
-          className="absolute pointer-events-none"
-          style={{
-            top: bTop + bH / 2 + 4,
-            left: bLeft,
-            transform: "translateX(-50%)",
-            width: 2,
-            height: 28,
-            background:
-              "linear-gradient(to bottom, rgba(236,72,153,0.9), transparent)",
+            top: fallbackTop - 8,
+            left: fallbackLeft - 8,
+            width: rW + 16,
+            height: rH + 16,
+            boxShadow: `0 0 0 9999px ${backdropShadow}, 0 0 18px 4px rgba(34,211,238,0.65)`,
           }}
         />
 
-        {/* Tooltip below */}
         <div
           className="absolute pointer-events-auto max-w-md"
           style={{
-            top: bTop + bH / 2 + 34,
-            left: Math.max(16, Math.min(bLeft - 140, window.innerWidth - 340)),
+            top: Math.min(
+              fallbackTop + rH + 20,
+              (typeof window !== "undefined" ? window.innerHeight : 700) - 180
+            ),
+            left: Math.max(16, Math.min(fallbackLeft, (typeof window !== "undefined" ? window.innerWidth : 400) - 340)),
             right: 16,
           }}
         >
           <div className="spotlight-card rounded-[20px] p-4 shadow-2xl relative">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-pink-500/15 text-pink-600 dark:text-pink-300">
-                Bước 2 / 3 • Mở Khóa Ô #2
+              <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                Bước 2 / 2 • Bé Ping & Bảng Canh Giá
               </span>
               <button
                 onClick={onDone}
                 className="text-[10px] font-bold opacity-60 hover:opacity-100 cursor-pointer"
               >
-                Bỏ qua ✕
+                Đóng ✕
               </button>
             </div>
             <p className="text-[12px] font-bold leading-snug mb-3">
-              <b>Bước 2:</b> Thấy bong bóng bay quanh Radar chưa? Chạm nổ đủ{" "}
-              <b>10 bóng</b> để mở khoá thêm Ô săn deal thứ 2!
+              <b>Bước 2:</b> Bé Ping sẽ tự đọc cảnh báo giá cao/thấp và mở bảng{" "}
+              <b>Lịch Sử Giá 90 Ngày</b> để bạn chọn Nấc 1, Nấc 2 hoặc Bật Canh Giá 24/7!
             </p>
             <button
-              onClick={onNext}
+              onClick={onDone}
               className="w-full py-2.5 rounded-xl apple-glow-btn text-white font-bold text-xs active:scale-95 transition cursor-pointer"
             >
-              Tiếp theo: Chế độ Sáng / Tối (3/3) ➔
+              Đã hiểu, bắt đầu Soi Giá! 🎉
             </button>
           </div>
         </div>
@@ -258,90 +232,5 @@ export function SpotlightOverlay({
     )
   }
 
-  // ── STEP 3: spotlight the Dark Mode / Light Mode toggle button ────────────
-  const pad = 6
-  const t = themeRect ?? {
-    top: 48,
-    left: typeof window !== "undefined" ? window.innerWidth - 180 : 200,
-    width: 86,
-    height: 32,
-  }
-  const holeTop = t.top - pad
-  const holeLeft = t.left - pad
-  const holeW = t.width + pad * 2
-  const holeH = t.height + pad * 2
-  const tooltipTop = holeTop + holeH + 16
-  const arrowLeft = Math.max(24, Math.min(t.left + t.width / 2 - 16, 280))
-
-  return (
-    <div className="fixed inset-0 z-50 pointer-events-none overflow-hidden">
-      <div className="absolute inset-0 pointer-events-auto" />
-
-      {/* Cutout highlighting the Theme Toggle button */}
-      <div
-        className="absolute pointer-events-none rounded-full transition-all duration-300"
-        style={{
-          top: holeTop,
-          left: holeLeft,
-          width: holeW,
-          height: holeH,
-          boxShadow: `0 0 0 9999px ${backdropShadow}, 0 0 0 3px rgba(251,191,36,0.95), 0 0 28px 8px rgba(251,191,36,0.5)`,
-        }}
-      />
-
-      {/* Tooltip below the Theme Toggle button */}
-      <div
-        className="absolute pointer-events-auto max-w-md ml-auto"
-        style={{
-          top: tooltipTop,
-          left: 16,
-          right: 16,
-        }}
-      >
-        <div className="spotlight-card rounded-[20px] p-4 shadow-2xl relative">
-          <div
-            className="spotlight-arrow absolute w-0 h-0"
-            style={{
-              top: -10,
-              right: Math.max(24, (typeof window !== "undefined" ? window.innerWidth : 380) - (t.left + t.width / 2) - 16),
-              left: "auto",
-            }}
-          />
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300">
-              Bước 3 / 3 • Giao Diện Sáng / Tối
-            </span>
-            <span className="text-xs">{isDark ? "🌙 Dark Mode" : "☀️ Light Mode"}</span>
-          </div>
-          <p className="text-[12px] font-bold leading-snug mb-2">
-            <b>Bước 3: Mở Dark Mode / Light Mode:</b> Bạn có thể bấm nút{" "}
-            <b>"🌙 Bật Tối / ☀️ Bật Sáng"</b> ngay trên thanh góc phải (hoặc mở{" "}
-            <b>Menu ☰</b>) để chuyển đổi giao diện Sáng / Tối dịu mắt bất kỳ lúc nào!
-          </p>
-
-          <div className="flex flex-col sm:flex-row gap-2 mt-3">
-            {onToggleTheme && (
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                className="flex-1 py-2.5 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-800 dark:text-amber-300 font-extrabold text-xs active:scale-95 transition cursor-pointer flex items-center justify-center space-x-1.5"
-              >
-                <span>{isDark ? "☀️" : "🌙"}</span>
-                <span>
-                  {isDark ? "Thử chuyển sang Sáng (Light)" : "Thử chuyển sang Tối (Dark)"}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onDone}
-              className="flex-1 py-2.5 px-3 rounded-xl apple-glow-btn text-white font-bold text-xs active:scale-95 transition cursor-pointer"
-            >
-              Đã hiểu, bắt đầu săn ngay! 🎉
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+  return null
 }

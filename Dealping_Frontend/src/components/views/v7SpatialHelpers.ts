@@ -16,10 +16,8 @@ export interface SlotAnalytics {
   isFakeHike: boolean
   isNearBottom: boolean
   cashbackAmount: number
-  isClothingItem: boolean
+  buyUrl: string
 }
-
-const CLOTHING_RE = /(áo|quần|váy|đầm|hoodie|polo|jacket|vest|shirt|tee|jeans|coat|dress)/i
 
 export function formatCompactK(vnd: number): string {
   if (!vnd || vnd <= 0) return "0đ"
@@ -33,9 +31,46 @@ export function formatCompactK(vnd: number): string {
   return `${vnd}đ`
 }
 
+export interface BePingAdviceResult {
+  speechText: string
+  displayPrompt: string
+  subHint: string
+}
+
+/**
+ * Generates consistent Bé Ping voice guidance (vi-VN) matching whether the selected product
+ * is currently high above its 90d bottom or sitting in a good/bottom buy zone.
+ */
+export function getBePingPriceAdvice(analytics: SlotAnalytics): BePingAdviceResult {
+  if (!analytics.hasProduct || analytics.currentPrice <= 0) {
+    return {
+      speechText:
+        "Hãy dán link sản phẩm Shopee vào ô bên dưới rồi bấm Soi Giá để mình kiểm tra lịch sử 90 ngày giúp bạn nhé!",
+      displayPrompt: "Dán link sản phẩm và bấm Soi Giá!",
+      subHint: "Hỗ trợ Shopee • TikTok Shop • Lazada",
+    }
+  }
+
+  if (analytics.isNearBottom) {
+    return {
+      speechText:
+        "Giá hôm nay đang ở vùng đáy 90 ngày rất hời! Bạn có thể bấm mua liền hoặc bật theo dõi ngay!",
+      displayPrompt: "Giá hôm nay đang ở vùng đáy 90 ngày rất hời!",
+      subHint: `Đáy 90d: ${formatCompactK(analytics.min90)} • Hiện tại: ${formatCompactK(analytics.currentPrice)}`,
+    }
+  }
+
+  return {
+    speechText:
+      "Giá hiện tại đang neo khá cao so với đáy 90 ngày, mình khuyên bạn chưa nên mua vội! Hãy chọn nấc canh giá bên dưới để mình rình giúp nhé!",
+    displayPrompt: "Giá đang neo cao so với đáy 90 ngày, chưa nên mua vội!",
+    subHint: `Đáy 90d: ${formatCompactK(analytics.min90)} • Hiện tại: ${formatCompactK(analytics.currentPrice)} • Đỉnh: ${formatCompactK(analytics.max90)}`,
+  }
+}
+
 /**
  * Extracts normalized pricing, 90-day history bar, fake-hike detection,
- * cashback commission estimate, and 3D wardrobe readiness for any SlotItemState.
+ * and +5% cashback estimate for any SlotItemState.
  */
 export function computeSlotAnalytics(
   slot: SlotItemState,
@@ -74,54 +109,57 @@ export function computeSlotAnalytics(
       : null
 
   const histPrices =
-    slot.priceHistory?.price?.filter((p) => Number.isFinite(p) && p > 0) || []
-  const hasLiveHistory = histPrices.length > 0
+    slot.priceHistory?.price?.map(Number).filter((p) => Number.isFinite(p) && p > 0) || []
+  const hasLiveHistory = histPrices.length >= 2
 
   let min90 = 0
   let max90 = 0
-  if (hasLiveHistory) {
-    min90 = Math.min(...histPrices)
-    max90 = Math.max(...histPrices)
-    if (currentPrice > 0) {
-      min90 = Math.min(min90, currentPrice)
-      max90 = Math.max(max90, currentPrice)
+  let isFakeHike = false
+  let isNearBottom = false
+
+  if (currentPrice > 0) {
+    if (hasLiveHistory) {
+      const histMin = Math.min(...histPrices)
+      const histMax = Math.max(...histPrices)
+      min90 = Math.min(histMin, currentPrice)
+      max90 = Math.max(histMax, currentPrice)
+
+      const range = Math.max(1, max90 - min90)
+      const pct = ((currentPrice - min90) / range) * 100
+
+      isNearBottom = currentPrice <= histMin * 1.05 || pct <= 28
+      isFakeHike = !isNearBottom && (originalPrice > histMax * 1.15 || pct >= 68)
+    } else {
+      max90 = Math.max(originalPrice, currentPrice)
+      if (slot.voucherPrice && slot.voucherPrice > 0 && slot.voucherPrice <= currentPrice) {
+        min90 = slot.voucherPrice
+        isNearBottom = true
+      } else if (tiers?.isDeepDiscount) {
+        min90 = tiers.nac2_price || Math.round((currentPrice * 0.9) / 1000) * 1000
+        isNearBottom = true
+      } else {
+        min90 = Math.round((currentPrice * 0.76) / 1000) * 1000
+        max90 = Math.max(max90, Math.round((currentPrice * 1.15) / 1000) * 1000)
+        isFakeHike = true
+      }
     }
-  } else if (currentPrice > 0) {
-    min90 = tiers?.nac2_price || Math.round((currentPrice * 0.88) / 1000) * 1000
-    max90 = Math.max(
-      originalPrice,
-      Math.round((currentPrice * 1.28) / 1000) * 1000
-    )
   }
 
   const progressPct =
     max90 > min90 && currentPrice > 0
       ? Math.min(
-          96,
-          Math.max(10, Math.round(((currentPrice - min90) / (max90 - min90)) * 100))
+          95,
+          Math.max(8, Math.round(((currentPrice - min90) / (max90 - min90)) * 100))
         )
       : 28
 
-  const isFakeHike =
-    hasProduct &&
-    hasLiveHistory &&
-    (originalPrice > max90 * 1.15 || (currentPrice > min90 * 1.25 && progressPct > 70))
-
-  const isNearBottom =
-    hasProduct &&
-    currentPrice > 0 &&
-    !isFakeHike &&
-    (progressPct <= 35 || Boolean(tiers?.alreadyDiscountedPct && tiers.alreadyDiscountedPct >= 15))
-
-  const cashbackAmount =
-    currentPrice > 0
-      ? Math.max(2000, Math.round((currentPrice * 0.065) / 500) * 500)
-      : 0
+  // +5% Cashback directly on selected Slot price
+  const cashbackAmount = currentPrice > 0 ? Math.round(currentPrice * 0.05) : 0
 
   return {
     slotNum,
     hasProduct,
-    name: rawName || `Món Slot 0${slotNum}`,
+    name: rawName || `Slot 0${slotNum}`,
     currentPrice,
     originalPrice,
     tiers,
@@ -132,31 +170,22 @@ export function computeSlotAnalytics(
     isFakeHike,
     isNearBottom,
     cashbackAmount,
-    isClothingItem: CLOTHING_RE.test(rawName || ""),
+    buyUrl: slot.affiliateUrl || slot.input || "",
   }
 }
 
 export function buildDrumSlotOptions(
   slot1: SlotItemState,
   slot2: SlotItemState,
-  slot3: SlotItemState,
-  slot2Unlocked: boolean,
-  slot3Unlocked: boolean
+  slot3: SlotItemState
 ): DrumSlotOption[] {
-  const describe = (
-    slot: SlotItemState,
-    num: number,
-    locked: boolean,
-    lockedDesc: string
-  ): DrumSlotOption => {
+  const describe = (slot: SlotItemState, num: number): DrumSlotOption => {
     const a = computeSlotAnalytics(slot, num)
     let desc = "Đang trống (Sẵn sàng)"
     if (a.hasProduct) {
       desc = a.currentPrice
         ? `${a.name} (${formatCompactK(a.currentPrice)})`
         : a.name
-    } else if (locked) {
-      desc = lockedDesc
     }
     return {
       slotNum: num,
@@ -164,25 +193,25 @@ export function buildDrumSlotOptions(
       desc,
       link: slot.input || "",
       active: slot.active,
-      isLocked: locked,
+      isLocked: false,
     }
   }
 
   return [
-    describe(slot1, 1, false, "Đang trống (Sẵn sàng)"),
-    describe(slot2, 2, !slot2Unlocked && !slot2.active, "Đang trống (Sẵn sàng)"),
-    describe(slot3, 3, !slot3Unlocked && !slot3.active, "Mở khóa Slot 03 VIP"),
+    describe(slot1, 1),
+    describe(slot2, 2),
+    describe(slot3, 3),
     {
       slotNum: 4,
       label: "Slot 04",
-      desc: "Hàng chờ đa sàn (VIP)",
+      desc: "Mở rộng sắp ra mắt",
       link: "",
       isLocked: true,
     },
     {
       slotNum: 5,
       label: "Slot 05",
-      desc: "Mở khóa thêm Slot",
+      desc: "Mở rộng sắp ra mắt",
       link: "",
       isLocked: true,
     },

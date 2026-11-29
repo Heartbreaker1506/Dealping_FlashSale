@@ -66,7 +66,9 @@ interface ViewRouterProps {
   slot3Unlocked: boolean
   activeCount: number
   onInputChange: (slotNum: number, value: string) => void
+  onInspectPrice?: (slotNum: number, overrideUrl?: string) => Promise<SlotItemState | null>
   onTargetPriceChange: (slotNum: number, value: string) => void
+  onUpdateTargetPriceInDb?: (newPrice: number, explicitSlotNum?: number) => Promise<void>
   onVariantSelect: (slotNum: number, variant: string, price?: number) => void
   onPaste: (slotNum: number) => void
   onActivate: (slotNum: number) => void
@@ -135,7 +137,9 @@ export function ViewRouter({
   slot3Unlocked,
   activeCount,
   onInputChange,
+  onInspectPrice,
   onTargetPriceChange,
+  onUpdateTargetPriceInDb,
   onVariantSelect,
   onPaste,
   onActivate,
@@ -241,7 +245,9 @@ export function ViewRouter({
           activeCount={activeCount}
           maxSlots={maxSlots}
           onInputChange={onInputChange}
+          onInspectPrice={onInspectPrice}
           onTargetPriceChange={onTargetPriceChange}
+          onUpdateTargetPriceInDb={onUpdateTargetPriceInDb}
           onVariantSelect={onVariantSelect}
           onPaste={onPaste}
           onActivate={onActivate}

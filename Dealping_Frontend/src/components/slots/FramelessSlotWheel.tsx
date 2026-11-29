@@ -13,11 +13,10 @@ export interface DrumSlotOption {
 interface FramelessSlotWheelProps {
   slots: DrumSlotOption[]
   selectedIndex: number
-  onSelectIndex: (nextIndex: number) => void
+  onSelectIndex: (nextIndex: number, settled?: boolean) => void
   inputValue: string
   onInputChange: (value: string) => void
-  onConfirmSave: () => void
-  onMicAction: () => void
+  onInspectPrice: () => void
   isWheelOpen: boolean
   onOpenWheel: () => void
   onCloseWheel: () => void
@@ -77,8 +76,7 @@ const BOTTOM_ROWS: DrumRowSpec[] = [
 
 /**
  * Frameless iOS Alarm Clock Drum Wheel selector & single #23262F center link bar.
- * Renders bare 3D-rotated transparent slot rows directly above and below the center bar
- * with zero outer box, dimming the background backdrop when open.
+ * Left: [Slot XX] drum toggle, Center: URL input, Right: unified [🎙️ Soi Giá] button.
  */
 export function FramelessSlotWheel({
   slots,
@@ -86,8 +84,7 @@ export function FramelessSlotWheel({
   onSelectIndex,
   inputValue,
   onInputChange,
-  onConfirmSave,
-  onMicAction,
+  onInspectPrice,
   isWheelOpen,
   onOpenWheel,
   onCloseWheel,
@@ -106,9 +103,9 @@ export function FramelessSlotWheel({
     return slots[idx]
   }
 
-  const stepSlot = (delta: number) => {
+  const stepSlot = (delta: number, settled = false) => {
     const nextIdx = ((selectedIndex + delta) % len + len) % len
-    onSelectIndex(nextIdx)
+    onSelectIndex(nextIdx, settled)
     playWheelTick()
   }
 
@@ -120,8 +117,8 @@ export function FramelessSlotWheel({
       const now = performance.now()
       if (now - wheelCooldownRef.current < 90) return
       wheelCooldownRef.current = now
-      if (e.deltaY > 0) stepSlot(1)
-      else if (e.deltaY < 0) stepSlot(-1)
+      if (e.deltaY > 0) stepSlot(1, false)
+      else if (e.deltaY < 0) stepSlot(-1, false)
     }
 
     window.addEventListener("wheel", handleWheel, { passive: false })
@@ -147,7 +144,7 @@ export function FramelessSlotWheel({
         if (!isWheelOpen) return
         const diff = touchStartYRef.current - e.changedTouches[0].clientY
         if (Math.abs(diff) > 20) {
-          stepSlot(diff > 0 ? 1 : -1)
+          stepSlot(diff > 0 ? 1 : -1, false)
         }
       }}
     >
@@ -160,7 +157,10 @@ export function FramelessSlotWheel({
               <button
                 key={`top-${row.offset}`}
                 type="button"
-                onClick={() => stepSlot(row.offset)}
+                onClick={() => {
+                  stepSlot(row.offset, true)
+                  onCloseWheel()
+                }}
                 className={`ios-drum-item cursor-pointer bg-transparent border-none text-center max-w-full truncate px-4 hover:text-cyan-300 ${row.className}`}
                 style={{ transform: row.transform, opacity: row.opacity }}
               >
@@ -180,7 +180,7 @@ export function FramelessSlotWheel({
           type="button"
           onClick={handleToggleWheel}
           className="flex items-center gap-1.5 pr-2.5 mr-2.5 border-r border-white/20 text-xs font-bold text-white whitespace-nowrap hover:text-cyan-300 transition cursor-pointer shrink-0"
-          title="Nhấp để bung cuộn Slot iOS"
+          title="Nhấp hoặc cuộn để chọn Slot"
         >
           <span className="text-cyan-300">{currentSlot.label}</span>
           <svg
@@ -201,8 +201,15 @@ export function FramelessSlotWheel({
           type="text"
           value={inputValue}
           onChange={(e) => onInputChange(e.target.value)}
+          onPaste={(e) => {
+            const pasted = e.clipboardData.getData("text")
+            if (pasted) {
+              e.preventDefault()
+              onInputChange(pasted)
+            }
+          }}
           onClick={() => {
-            if (!isWheelOpen) {
+            if (!isWheelOpen && !inputValue.trim()) {
               onOpenWheel()
               playWheelTick()
             }
@@ -210,48 +217,42 @@ export function FramelessSlotWheel({
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault()
-              onConfirmSave()
+              onInspectPrice()
             } else if (e.key === "Escape") {
               onCloseWheel()
             }
           }}
-          placeholder={`${currentSlot.desc} — Dán link Shopee...`}
+          placeholder="Dán link Shopee vào đây..."
           className="flex-1 min-w-0 bg-transparent text-xs text-white placeholder-slate-400 focus:outline-none"
         />
 
         <button
           type="button"
-          onClick={() => {
-            if (isWheelOpen || inputValue.trim().length > 0) {
-              onConfirmSave()
-            } else {
-              onMicAction()
-            }
-          }}
-          disabled={isSending}
-          className="ml-1.5 px-2.5 py-2 rounded-xl bg-cyan-400 text-slate-950 font-bold text-[11px] tactile-btn shadow cursor-pointer shrink-0 flex items-center justify-center whitespace-nowrap disabled:opacity-60"
-          title={
-            isWheelOpen || inputValue.trim().length > 0
-              ? "Lưu link & phân tích 3 tính năng"
-              : "Chạm để Bé Ping nói"
-          }
+          onClick={onInspectPrice}
+          disabled={isSending || isPreviewLoading}
+          className="ml-1.5 px-3 py-2 rounded-xl bg-cyan-400 text-slate-950 font-extrabold text-[11px] tactile-btn shadow cursor-pointer shrink-0 flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+          title="Soi giá 90 ngày & nghe Bé Ping tư vấn"
         >
           {isSending || isPreviewLoading ? (
-            <span className="inline-block w-3.5 h-3.5 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin" />
-          ) : isWheelOpen || inputValue.trim().length > 0 ? (
-            <span>Lưu Link</span>
+            <>
+              <span className="inline-block w-3.5 h-3.5 border-2 border-slate-950/30 border-t-slate-950 rounded-full animate-spin" />
+              <span>Đang soi...</span>
+            </>
           ) : (
-            <svg
-              className="w-4 h-4"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.4"
-            >
-              <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" x2="12" y1="19" y2="22" />
-            </svg>
+            <>
+              <svg
+                className="w-3.5 h-3.5 shrink-0"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.4"
+              >
+                <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" x2="12" y1="19" y2="22" />
+              </svg>
+              <span>Soi Giá</span>
+            </>
           )}
         </button>
       </div>
@@ -265,7 +266,10 @@ export function FramelessSlotWheel({
               <button
                 key={`bot-${row.offset}`}
                 type="button"
-                onClick={() => stepSlot(row.offset)}
+                onClick={() => {
+                  stepSlot(row.offset, true)
+                  onCloseWheel()
+                }}
                 className={`ios-drum-item cursor-pointer bg-transparent border-none text-center max-w-full truncate px-4 hover:text-cyan-300 ${row.className}`}
                 style={{ transform: row.transform, opacity: row.opacity }}
               >

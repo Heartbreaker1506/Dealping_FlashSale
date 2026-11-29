@@ -4,7 +4,6 @@ import {
   TopControlBar,
   ToastNotification,
   PushNotificationBanner,
-  MenuPopup,
 } from "./components/common"
 import { AppLayout } from "./components/layout"
 import { ViewRouter } from "./components/views"
@@ -100,6 +99,7 @@ export default function App() {
     setHasEverTracked,
     activeCount,
     handleInputChange,
+    handleInspectPrice,
     handleTargetPriceChange,
     handleVariantSelect,
     handlePaste,
@@ -200,23 +200,13 @@ export default function App() {
         onClose={() => setPushNotification(null)}
       />
 
-      {/* Top Control Bar */}
+      {/* Top Control Bar — Strictly Squircle Logo + DEALPING */}
       <TopControlBar
         isDark={isDark}
-        onToggleTheme={handleToggleTheme}
-        view={view}
-        slot3Unlocked={slot3Unlocked}
-        slot2BubbleUnlocked={slot2BubbleUnlocked}
-        onRestartTutorial={() => {
-          setIsMenuOpen(false)
-          restartTutorial()
-        }}
         onNavigate={(newView) => {
           setIsMenuOpen(false)
           setView(newView)
         }}
-        onToggleMenu={() => setIsMenuOpen((prev) => !prev)}
-        onOpenAIChat={() => setIsAIChatOpen(true)}
       />
 
       {/* View Router */}
@@ -256,7 +246,9 @@ export default function App() {
         slot3Unlocked={slot3Unlocked}
         activeCount={activeCount}
         onInputChange={handleInputChange}
+        onInspectPrice={handleInspectPrice}
         onTargetPriceChange={handleTargetPriceChange}
+        onUpdateTargetPriceInDb={handleUpdateTargetPriceInDb}
         onVariantSelect={handleVariantSelect}
         onPaste={handlePaste}
         onActivate={handleActivate}
@@ -294,8 +286,8 @@ export default function App() {
         onOpenAIChat={() => setIsAIChatOpen(true)}
       />
 
-      {/* Floating AI 3D Launcher (shown only outside main V7 stage so Bé Ping Visor owns MainView center cleanly) */}
-      {view !== "main" && !isAIChatOpen && (
+      {/* Floating AI 3D Launcher (only for secondary sub-views outside main/onboarding) */}
+      {view !== "main" && view !== "onboarding" && view !== "welcome" && !isAIChatOpen && (
         <button
           data-dark-surface="true"
           type="button"
@@ -355,25 +347,6 @@ export default function App() {
         isDark={isDark}
         onToggleTheme={handleToggleTheme}
         showToast={showToast}
-      />
-
-      {/* Global Menu Popup */}
-      <MenuPopup
-        isOpen={isMenuOpen}
-        onClose={() => setIsMenuOpen(false)}
-        currentView={view}
-        onNavigate={setView}
-        canLeaveFeedback={canLeaveFeedback}
-        slot3Unlocked={slot3Unlocked}
-        onOpenFeedback={() => setShowFeedbackModal(true)}
-        onBlockedFeedbackClick={handleBlockedFeedbackClick}
-        isDark={isDark}
-        onToggleTheme={handleToggleTheme}
-        onRestartTutorial={() => {
-          setIsMenuOpen(false)
-          restartTutorial()
-        }}
-        className="absolute top-[64px] right-4 z-50"
       />
     </AppLayout>
   )
