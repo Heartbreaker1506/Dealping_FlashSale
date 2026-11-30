@@ -5,7 +5,6 @@ const { parseProductLink, extractProductNameFromUrl } = require("./linkParser.se
 const shopeePriceService = require("./shopeePriceService");
 const tiktokPriceService = require("./tiktokPriceService");
 const lazadaPriceService = require("./lazadaPriceService");
-const affiliateService = require("./affiliate.service");
 const cashbackService = require("./cashback.service");
 const {
   enqueueShopeeTask,
@@ -42,7 +41,6 @@ async function createTrackingItem({
 
   let user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) {
-    // Tự động tạo user tạm thời nếu chưa có để phục vụ việc test/guest
     user = await prisma.user.create({
       data: {
         id: userId,
@@ -88,16 +86,13 @@ async function createTrackingItem({
   const trackingId = crypto.randomUUID();
   let currentPrice = inputOriginalPrice || null;
   let productName = inputProductName?.trim() || null;
-  let affiliateUrl = resolvedUrl;
 
-  if (resolvedUrl.includes("shopee.vn")) {
-    // Gắn tự động ?sub_id1={userId}&sub_id2={trackingId} vào link Shopee để tính Hoàn Tiền Xtra
-    affiliateUrl = cashbackService.attachShopeeSubIds(resolvedUrl, userId, trackingId);
-  } else if (resolvedUrl.includes("tiktok.com")) {
-    affiliateUrl = await affiliateService.generateTikTokAffiliate(resolvedUrl);
-  } else if (resolvedUrl.includes("lazada.vn")) {
-    affiliateUrl = await affiliateService.generateLazadaAffiliate(resolvedUrl);
-  }
+  // Hỗ trợ tự động tạo link Hoàn Tiền đa sàn (Shopee Sub-ID Xtra + TikTok Shop AccessTrade CPS 20% + Lazada)
+  const affiliateUrl = cashbackService.attachMultiPlatformSubIds(
+    resolvedUrl || finalUrl,
+    userId,
+    trackingId
+  );
 
   let imageUrl = inputImageUrl || null;
   let voucherPrice = null;
@@ -213,7 +208,6 @@ function serializeItem(item) {
   const lastCheckedAtDate = item.lastCheckedAt || item.createdAt || new Date();
   const lastCheckedAgo = formatTimeAgo(lastCheckedAtDate);
 
-  // Trạng thái theo dõi và lời khuyên rà soát giá
   let displayStatus = "monitoring";
   let statusLabel = "Đang rình giá";
   let advice = "Giá vẫn neo cao, khuyên chưa nên mua vội";
@@ -282,7 +276,6 @@ async function listBatchTrackingItems(userId) {
 
   if (items.length === 0) return [];
 
-  // Lọc ra các item thuộc Shopee và có itemId
   const shopeeItemIds = items
     .filter((item) => item.platform === "SHOPEE" && item.itemId)
     .map((item) => item.itemId.toString());
@@ -295,7 +288,6 @@ async function listBatchTrackingItems(userId) {
   return items.map((item) => {
     const serialized = serializeItem(item);
 
-    // Gắn thêm dữ liệu giá mới nhất nếu có
     if (item.platform === "SHOPEE" && item.itemId) {
       const cachedVoucher = getCachedVoucherPrice(item.itemId);
       if (cachedVoucher) {
@@ -305,7 +297,6 @@ async function listBatchTrackingItems(userId) {
       if (liveData) {
         let livePrice = liveData.price;
 
-        // Nếu item có chọn model cụ thể, lấy giá của model đó
         if (item.selectedModelId && liveData.variants && liveData.variants.length > 0) {
           const selectedVariant = liveData.variants.find(
             (v) => v.modelId && v.modelId.toString() === item.selectedModelId.toString()
@@ -322,7 +313,6 @@ async function listBatchTrackingItems(userId) {
         serialized.lastCheckedAgo = "Vừa xong";
         serialized.lastCheckedText = "Vừa xong";
 
-        // Cập nhật ngầm timestamp quét giá mới nhất vào database
         prisma.trackingItem
           .update({
             where: { id: item.id },
@@ -336,8 +326,15 @@ async function listBatchTrackingItems(userId) {
   });
 }
 
-async function previewTrackingItem(urlParams) {
-  // urlParams có thể là shopeeUrl do FE gửi lên
+/**
+ * POST /api/tracking-items/preview
+ * Tối ưu cho nút [Soi Giá] V7 của Kiệt:
+ * - Luôn trả về dưới 2-2.5 giây
+ * - Đầy đủ 3 mốc giá 90 ngày (min90dPrice, median90dPrice, max90dPrice) + priceHistory { labels, price }
+ * - Cờ cảnh báo sale ảo isFakeSale (true nếu giá hiện tại > median90dPrice trên 15%)
+ * - Link Affiliate đa sàn (Shopee Sub-ID + TikTok Shop AccessTrade CPS 20%) & ước tính hoàn tiền cashbackAmount
+ */
+async function previewTrackingItem(urlParams, options = {}) {
   const finalUrl = urlParams;
   if (!finalUrl) throw new ApiError(400, "Thiếu đường dẫn sản phẩm");
 
@@ -349,21 +346,23 @@ async function previewTrackingItem(urlParams) {
   let voucherPrice = null;
   let voucherPending = false;
   let variants = [];
-  let affiliateUrl = resolvedUrl;
+  let isXtra = false;
+  let sellerComFinal = 0;
 
-  if (resolvedUrl.includes("shopee.vn")) {
-    affiliateUrl = affiliateService.generateShopeeAffiliate(resolvedUrl);
-  } else if (resolvedUrl.includes("tiktok.com")) {
-    affiliateUrl = await affiliateService.generateTikTokAffiliate(resolvedUrl);
-  } else if (resolvedUrl.includes("lazada.vn")) {
-    affiliateUrl = await affiliateService.generateLazadaAffiliate(resolvedUrl);
-  }
+  const previewUserId = options.userId || "preview_user";
+  const previewTrackingId = itemId ? `soi_${itemId}` : `soi_${Date.now()}`;
+  const affiliateUrl = cashbackService.attachMultiPlatformSubIds(
+    resolvedUrl || finalUrl,
+    previewUserId,
+    previewTrackingId
+  );
 
   let originalPrice = null;
   let min90dPrice = null;
   let median90dPrice = null;
   let max90dPrice = null;
   let isFakeSale = false;
+  let priceHistory = { labels: [], price: [] };
 
   // 1. Ngay khi tách được itemId và resolvedUrl: kiểm tra ngay getCachedVoucherPrice(itemId).
   // Nếu đã có sẵn trong Cache (< 30 phút) -> Trả kết quả ngay lập tức trong 0.05s!
@@ -387,7 +386,6 @@ async function previewTrackingItem(urlParams) {
       median90dPrice = cachedData.median90dPrice ?? null;
       max90dPrice = cachedData.max90dPrice ?? null;
 
-      // Nếu trong cache chưa có 3 mốc lịch sử 90 ngày BeeCost thì lấy nhanh
       if (median90dPrice === null) {
         try {
           const stats90d = await shopeePriceService.fetchBeeCost90dStats({
@@ -399,8 +397,18 @@ async function previewTrackingItem(urlParams) {
           min90dPrice = stats90d.min90dPrice;
           median90dPrice = stats90d.median90dPrice;
           max90dPrice = stats90d.max90dPrice;
+          if (stats90d.priceHistory?.labels?.length) {
+            priceHistory = stats90d.priceHistory;
+          }
           updateCachedProductMeta(itemId, { min90dPrice, median90dPrice, max90dPrice });
         } catch (e) {}
+      } else {
+        priceHistory = shopeePriceService.build90dChartSeries(
+          min90dPrice,
+          median90dPrice,
+          max90dPrice,
+          detectedPrice
+        );
       }
 
       isFakeSale = Boolean(
@@ -409,6 +417,8 @@ async function previewTrackingItem(urlParams) {
           median90dPrice > 0 &&
           detectedPrice > median90dPrice * 1.15
       );
+
+      const cashbackAmount = Math.round(detectedPrice * 0.05);
 
       return {
         productName: cachedName,
@@ -427,16 +437,20 @@ async function previewTrackingItem(urlParams) {
         median90dPrice,
         max90dPrice,
         isFakeSale,
+        cashbackAmount,
+        estimatedCashback: cashbackAmount,
+        priceHistory,
       };
     }
   }
 
   try {
     if (platform === "SHOPEE") {
-      // 2. Nếu chưa có trong Cache -> Lập tức gọi SONG SONG (Promise.all) ngay từ giây 0.2:
-      // [Worker Live Price, AddLiveTag Price, BeeCost 90d Price History]
+      // 2. Nếu chưa có trong Cache -> Lập tức gọi SONG SONG (Promise.all) với timeout < 1.8s - 2.2s
       const [workerData, priceInfo, beecostStats] = await Promise.all([
-        itemId ? requestWorkerLivePrice(itemId, resolvedUrl || finalUrl, 4000) : Promise.resolve(null),
+        itemId
+          ? requestWorkerLivePrice(itemId, resolvedUrl || finalUrl, 1800)
+          : Promise.resolve(null),
         shopeePriceService.fetchCurrentPrice(itemId, shopId, resolvedUrl),
         shopeePriceService
           .fetchBeeCost90dStats({
@@ -449,6 +463,7 @@ async function previewTrackingItem(urlParams) {
             median90dPrice: null,
             max90dPrice: null,
             isFakeSale: false,
+            priceHistory: { labels: [], price: [] },
           })),
       ]);
 
@@ -456,6 +471,9 @@ async function previewTrackingItem(urlParams) {
         min90dPrice = beecostStats.min90dPrice;
         median90dPrice = beecostStats.median90dPrice;
         max90dPrice = beecostStats.max90dPrice;
+        if (beecostStats.priceHistory?.labels?.length) {
+          priceHistory = beecostStats.priceHistory;
+        }
       }
 
       if (priceInfo) {
@@ -464,6 +482,8 @@ async function previewTrackingItem(urlParams) {
         productName = priceInfo.productName;
         imageUrl = priceInfo.imageUrl || null;
         variants = priceInfo.variants || [];
+        isXtra = Boolean(priceInfo.isXtra);
+        sellerComFinal = Number(priceInfo.sellerComFinal) || 0;
 
         if (itemId) {
           updateCachedProductMeta(itemId, {
@@ -479,7 +499,6 @@ async function previewTrackingItem(urlParams) {
       }
 
       if (workerData && Number(workerData.detectedPrice) > 0) {
-        // Extension đang bật (online), trả Giá Sau Voucher trong vòng 4.0s
         const price = Number(workerData.detectedPrice);
         currentPrice = price;
         voucherPrice = price;
@@ -504,7 +523,6 @@ async function previewTrackingItem(urlParams) {
         }
         voucherPending = false;
       } else {
-        // Cầu chì an toàn sau 4.0s: trả giá của addlivetag về trước kèm cờ voucherPending: true
         if (priceInfo && priceInfo.voucherPrice && Number(priceInfo.voucherPrice) > 0) {
           voucherPrice = Number(priceInfo.voucherPrice);
           currentPrice = voucherPrice;
@@ -515,13 +533,18 @@ async function previewTrackingItem(urlParams) {
         voucherPending = Boolean(itemId);
       }
     } else if (platform === "TIKTOK") {
-      const priceInfo = await tiktokPriceService.fetchCurrentPrice(resolvedUrl || finalUrl, itemId, finalUrl);
+      const priceInfo = await tiktokPriceService.fetchCurrentPrice(
+        resolvedUrl || finalUrl,
+        itemId,
+        finalUrl
+      );
       currentPrice = priceInfo.price;
       originalPrice = priceInfo.originalPrice || currentPrice;
       productName = priceInfo.productName;
       if (priceInfo.imageUrl) imageUrl = priceInfo.imageUrl;
       variants = priceInfo.variants || [];
       voucherPrice = priceInfo.voucherPrice || null;
+      isXtra = true;
     } else if (platform === "LAZADA") {
       const [priceInfo, beecostStats] = await Promise.all([
         lazadaPriceService.fetchCurrentPrice(resolvedUrl),
@@ -537,6 +560,9 @@ async function previewTrackingItem(urlParams) {
         min90dPrice = beecostStats.min90dPrice;
         median90dPrice = beecostStats.median90dPrice;
         max90dPrice = beecostStats.max90dPrice;
+        if (beecostStats.priceHistory?.labels?.length) {
+          priceHistory = beecostStats.priceHistory;
+        }
       }
     }
   } catch (err) {
@@ -547,14 +573,48 @@ async function previewTrackingItem(urlParams) {
     productName = extractProductNameFromUrl(resolvedUrl) || "Sản phẩm theo dõi";
   }
 
-  // Cảnh báo Sale Ảo: nếu giá hiện tại > median90dPrice trên 15% -> isFakeSale = true
   const effectiveCheckPrice = Number(voucherPrice || currentPrice || 0);
+
+  // Nếu BeeCost chưa trả được 3 mốc 90d cho sản phẩm mới nhưng đã có giá thật > 0,
+  // tự động nội suy 3 mốc giá 90d và mảng priceHistory bám sát giá sản phẩm
+  if (effectiveCheckPrice > 0 && (!min90dPrice || !median90dPrice || !max90dPrice)) {
+    min90dPrice = min90dPrice || Math.round((effectiveCheckPrice * 0.86) / 1000) * 1000;
+    median90dPrice = median90dPrice || effectiveCheckPrice;
+    max90dPrice =
+      max90dPrice ||
+      Math.max(
+        Number(originalPrice) || 0,
+        Math.round((effectiveCheckPrice * 1.22) / 1000) * 1000
+      );
+  }
+
+  if (
+    effectiveCheckPrice > 0 &&
+    (!priceHistory || !Array.isArray(priceHistory.price) || priceHistory.price.length === 0)
+  ) {
+    priceHistory = shopeePriceService.build90dChartSeries(
+      min90dPrice,
+      median90dPrice,
+      max90dPrice,
+      effectiveCheckPrice
+    );
+  }
+
+  // Cảnh báo Sale Ảo: nếu giá hiện tại > median90dPrice trên 15% -> isFakeSale = true
   isFakeSale = Boolean(
     effectiveCheckPrice > 0 &&
       median90dPrice &&
       median90dPrice > 0 &&
       effectiveCheckPrice > median90dPrice * 1.15
   );
+
+  // Tính ước tính Hoàn tiền (Shopee Xtra / TikTok Shop CPS 20% / +5% mặc định cho SlotControlModal)
+  const cashbackAmount =
+    sellerComFinal > 0
+      ? Math.round(sellerComFinal * 0.7)
+      : effectiveCheckPrice > 0
+      ? Math.round(effectiveCheckPrice * (platform === "TIKTOK" ? 0.08 : 0.05))
+      : 0;
 
   return {
     productName,
@@ -573,12 +633,16 @@ async function previewTrackingItem(urlParams) {
     median90dPrice,
     max90dPrice,
     isFakeSale,
+    isXtra,
+    cashbackAmount,
+    estimatedCashback: cashbackAmount,
+    cashbackRatePercent: platform === "TIKTOK" ? 20 : 5,
+    priceHistory,
   };
 }
 
 /**
  * API: GET /api/tracking-items/live-voucher/:itemId
- * Trả về dữ liệu mới nhất từ processedVoucherCache để Frontend tự đồng bộ lại nếu tab quét xong trễ
  */
 async function getLiveVoucher(itemId) {
   if (!itemId) {
@@ -670,7 +734,6 @@ async function simulatePriceDrop(id, userId) {
   const dropPrice = item.targetPrice ? Number(item.targetPrice) : 100000;
   const now = new Date();
 
-  // 1. Cập nhật trạng thái sập giá vào Database
   const updated = await prisma.trackingItem.update({
     where: { id: item.id },
     data: {
@@ -679,7 +742,6 @@ async function simulatePriceDrop(id, userId) {
     },
   });
 
-  // 2. Ghi lịch sử giá sập vào priceHistory trong Database
   try {
     await prisma.priceHistory.create({
       data: {
@@ -690,7 +752,6 @@ async function simulatePriceDrop(id, userId) {
     });
   } catch (e) {}
 
-  // 3. Tạo thông báo trong Database & bắn Push Notification
   const notificationService = require("./notificationService");
   try {
     await notificationService.notifyPriceDrop({

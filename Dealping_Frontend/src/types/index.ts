@@ -104,6 +104,11 @@ export interface SlotItemState {
   status: string
   advice: string
   priceHistory?: { labels: string[]; price: number[] } | null
+  min90dPrice?: number | null
+  median90dPrice?: number | null
+  max90dPrice?: number | null
+  isFakeSale?: boolean
+  cashbackAmount?: number | null
 }
 
 export interface ChartPoint {
@@ -134,4 +139,11 @@ export interface PreviewData {
   affiliateUrl: string
   offerLink?: string
   variants: any[]
+  min90dPrice?: number | null
+  median90dPrice?: number | null
+  max90dPrice?: number | null
+  isFakeSale?: boolean
+  cashbackAmount?: number | null
+  estimatedCashback?: number | null
+  priceHistory?: { labels: string[]; price: number[] } | null
 }

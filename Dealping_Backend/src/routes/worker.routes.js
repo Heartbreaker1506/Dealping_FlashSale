@@ -6,6 +6,7 @@ const router = express.Router();
 // Thời gian sống của Cache giá Voucher (30 phút) và trạng thái đang mở tab (15 giây)
 const VOUCHER_CACHE_TTL_MS = 30 * 60 * 1000;
 const IN_FLIGHT_TTL_MS = 15 * 1000;
+const WORKER_ONLINE_WINDOW_MS = 10 * 1000; // Nếu máy trạm có poll trong 10s qua thì coi là đang online
 
 // Hàng đợi các link Shopee đang chờ máy trạm Kiệt/Quân/Huy đọc DOM
 // Lưu trong RAM để phản hồi siêu tốc độ (0.01 giây), không cần query DB nặng
@@ -14,6 +15,11 @@ const processedVoucherCache = new Map(); // itemId -> { voucherPrice, detectedPr
 const inFlightItems = new Map(); // itemId -> timestamp đang được máy trạm mở tab quét trong vòng 15s qua
 const itemWaiters = new Map(); // itemId -> Set<function(workerData)> (Gom trùng: các request cùng chờ chung 1 tab đang mở)
 const productMetaCache = new Map(); // itemId -> { productName, imageUrl, variants, originalPrice, min90dPrice, median90dPrice, max90dPrice }
+let lastWorkerPollAt = 0;
+
+function isWorkerOnline() {
+  return Date.now() - lastWorkerPollAt < WORKER_ONLINE_WINDOW_MS;
+}
 
 function isItemInFlight(itemId) {
   if (!itemId) return false;
@@ -127,10 +133,12 @@ function enqueueShopeeTask(itemId, url) {
 }
 
 /**
- * Yêu cầu máy trạm quét giá trực tiếp và chờ kết quả (tối đa timeoutMs, mặc định 4000ms).
- * Nhiều người cùng dán 1 link sẽ gom trùng và cùng chờ chung kết quả của 1 tab duy nhất.
+ * Yêu cầu máy trạm quét giá trực tiếp và chờ kết quả.
+ * Tối ưu cho nút [Soi Giá] V7 của Kiệt (< 2-2.5s):
+ * - Nếu không có máy trạm nào online trong 10s qua (!isWorkerOnline()): chỉ enqueue rồi trả về null NGAY LẬP TỨC (0ms) để /preview không bị chờ 4s!
+ * - Nếu có máy trạm đang online: chờ tối đa 1800ms (nếu về trễ hơn thì Frontend đã có pollVoucher ở giây 2.5s và 5s).
  */
-function requestWorkerLivePrice(itemId, url, timeoutMs = 4000) {
+function requestWorkerLivePrice(itemId, url, timeoutMs = 1800) {
   if (!itemId || !url) return Promise.resolve(null);
   const idStr = itemId.toString();
 
@@ -142,6 +150,13 @@ function requestWorkerLivePrice(itemId, url, timeoutMs = 4000) {
 
   // Gom trùng tuyệt đối: chỉ đẩy vào pendingQueue nếu chưa có trong cache, queue và inFlightItems
   enqueueShopeeTask(idStr, url);
+
+  // Nếu hiện tại không có máy trạm Extension nào đang online và cũng không có tab nào đang mở -> trả null ngay (0ms)
+  if (!isWorkerOnline() && !isItemInFlight(idStr)) {
+    return Promise.resolve(null);
+  }
+
+  const effectiveTimeout = Math.min(Number(timeoutMs) || 1800, 2200);
 
   // Cho các request cùng chờ chung kết quả của tab đang mở
   return new Promise((resolve) => {
@@ -156,7 +171,7 @@ function requestWorkerLivePrice(itemId, url, timeoutMs = 4000) {
         if (waiters.size === 0) itemWaiters.delete(idStr);
       }
       resolve(null);
-    }, timeoutMs);
+    }, effectiveTimeout);
 
     function onResult(workerData) {
       if (settled) return;
@@ -177,6 +192,8 @@ function requestWorkerLivePrice(itemId, url, timeoutMs = 4000) {
  * GET /api/worker/pending-tasks
  */
 router.get("/pending-tasks", (req, res) => {
+  lastWorkerPollAt = Date.now();
+
   while (pendingQueue.length > 0) {
     const task = pendingQueue.shift(); // Lấy đúng 1 task cũ nhất ra xử lý (Round-Robin giữa các máy trạm)
     if (!task || !task.itemId) continue;
@@ -200,6 +217,7 @@ router.get("/pending-tasks", (req, res) => {
  */
 router.post("/submit-price", async (req, res) => {
   try {
+    lastWorkerPollAt = Date.now();
     const {
       itemId,
       detectedPrice,
@@ -343,6 +361,7 @@ module.exports = Object.assign(router, {
   inFlightItems,
   processedVoucherCache,
   pendingQueue,
+  isWorkerOnline,
   enqueueShopeeTask,
   requestWorkerLivePrice,
   getCachedVoucherPrice,

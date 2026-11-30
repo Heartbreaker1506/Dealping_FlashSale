@@ -25,6 +25,11 @@ export interface SlotItemState {
   status: string
   advice: string
   priceHistory?: { labels: string[]; price: number[] } | null
+  min90dPrice?: number | null
+  median90dPrice?: number | null
+  max90dPrice?: number | null
+  isFakeSale?: boolean
+  cashbackAmount?: number | null
 }
 
 const createInitialSlotState = (defaultName = ""): SlotItemState => ({
@@ -50,6 +55,11 @@ const createInitialSlotState = (defaultName = ""): SlotItemState => ({
   status: "Đang rình giá",
   advice: "Giá vẫn neo cao, khuyên chưa nên mua vội",
   priceHistory: null,
+  min90dPrice: null,
+  median90dPrice: null,
+  max90dPrice: null,
+  isFakeSale: false,
+  cashbackAmount: null,
 })
 
 const buildMockInspectFallback = (
@@ -81,6 +91,11 @@ const buildMockInspectFallback = (
     imageUrl: prev.imageUrl,
     affiliateUrl: prev.affiliateUrl || cleanUrl,
     targetPrice: pricingService.formatInputNumber(mockTarget),
+    min90dPrice: mockBottom,
+    median90dPrice: mockCurrent,
+    max90dPrice: mockPeak,
+    isFakeSale: false,
+    cashbackAmount: Math.round(mockCurrent * 0.05),
     priceHistory: {
       labels: [
         "90d trước",
@@ -265,21 +280,32 @@ export function useTrackingSlots(
                 targetPrice: pricingService.formatInputNumber(autoTarget),
                 variantOptions,
                 variant: firstVariant || prev.variant,
+                min90dPrice: data.min90dPrice ? Number(data.min90dPrice) : prev.min90dPrice,
+                median90dPrice: data.median90dPrice ? Number(data.median90dPrice) : prev.median90dPrice,
+                max90dPrice: data.max90dPrice ? Number(data.max90dPrice) : prev.max90dPrice,
+                isFakeSale: Boolean(data.isFakeSale),
+                cashbackAmount:
+                  data.cashbackAmount || data.estimatedCashback
+                    ? Number(data.cashbackAmount || data.estimatedCashback)
+                    : prev.cashbackAmount,
+                priceHistory:
+                  data.priceHistory?.labels?.length && data.priceHistory?.price?.length
+                    ? data.priceHistory
+                    : prev.priceHistory,
                 previewLoading: false,
               }))
 
-              // Nếu kết quả /preview trả về có cờ voucherPending === true
-              // (xảy ra khi rất đông người cùng dán link một lúc làm hàng đợi quá 4.0s),
-              // cho App đặt setTimeout sau 2.5s và 5s gọi nhẹ vào GET /api/tracking-items/live-voucher/:itemId.
-              // Hễ có detectedPrice mới trả về là tự động cập nhật lại voucherPrice, basePrice và Nấc 1, Nấc 2 ngay trên màn hình!
               const resolvedItemId =
                 data.itemId ||
                 urlParserService.extractShopeeItemId(
                   data.resolvedUrl || data.affiliateUrl || currentInput
                 )
 
-              // Tải song song lịch sử giá 90 ngày làm bằng chứng giá gốc
-              if (resolvedItemId) {
+              // Tải song song lịch sử giá 90 ngày làm bằng chứng giá gốc (nếu /preview chưa trả kèm priceHistory)
+              if (
+                resolvedItemId &&
+                !(data.priceHistory?.labels?.length && data.priceHistory?.price?.length)
+              ) {
                 trackingApiService.fetchPriceHistory(String(resolvedItemId)).then((hist) => {
                   if (isSubscribed && hist?.labels?.length > 0 && hist?.price?.length > 0) {
                     setSlot((prev) => (prev.input === currentInput ? { ...prev, priceHistory: hist } : prev))
@@ -369,7 +395,7 @@ export function useTrackingSlots(
     else setSlot3(updater)
   }
 
-  // Explicit Soi Giá action: fetches /preview + /deals/history/:itemId and /live-voucher immediately
+  // Explicit Soi Giá action: fetches /preview (<2.5s) with 3-point 90d stats, isFakeSale, cashbackAmount & priceHistory
   const handleInspectPrice = useCallback(
     async (slotNum: number, overrideUrl?: string): Promise<SlotItemState | null> => {
       const targetSlot = slotNum === 2 ? slot2 : slotNum === 3 ? slot3 : slot1
@@ -404,7 +430,6 @@ export function useTrackingSlots(
         const initialVoucher =
           data.voucherPrice && Number(data.voucherPrice) > 0 ? Number(data.voucherPrice) : null
 
-        // Mock Data fallback when Backend hasn't returned live price (prevents stuck loading spinner)
         if (resolvedRawPrice <= 0 && !initialVoucher) {
           const mockFields = buildMockInspectFallback(cleanUrl, targetSlot, slotNum)
           const mockState: SlotItemState = {
@@ -450,8 +475,12 @@ export function useTrackingSlots(
             data.resolvedUrl || data.affiliateUrl || cleanUrl
           )
 
-        let resolvedHistory: { labels: string[]; price: number[] } | null = null
-        if (resolvedItemId) {
+        let resolvedHistory: { labels: string[]; price: number[] } | null =
+          data.priceHistory?.labels?.length > 0 && data.priceHistory?.price?.length > 0
+            ? data.priceHistory
+            : null
+
+        if (!resolvedHistory && resolvedItemId) {
           try {
             const hist = await trackingApiService.fetchPriceHistory(String(resolvedItemId))
             if (hist?.labels?.length > 0 && hist?.price?.length > 0) {
@@ -474,6 +503,14 @@ export function useTrackingSlots(
           targetPrice: pricingService.formatInputNumber(autoTarget),
           variantOptions,
           variant: firstVariant || targetSlot.variant,
+          min90dPrice: data.min90dPrice ? Number(data.min90dPrice) : targetSlot.min90dPrice,
+          median90dPrice: data.median90dPrice ? Number(data.median90dPrice) : targetSlot.median90dPrice,
+          max90dPrice: data.max90dPrice ? Number(data.max90dPrice) : targetSlot.max90dPrice,
+          isFakeSale: Boolean(data.isFakeSale),
+          cashbackAmount:
+            data.cashbackAmount || data.estimatedCashback
+              ? Number(data.cashbackAmount || data.estimatedCashback)
+              : Math.round(effectivePrice * 0.05),
           priceHistory: resolvedHistory || targetSlot.priceHistory,
           previewLoading: false,
         }
@@ -492,7 +529,6 @@ export function useTrackingSlots(
           priceHistory: resolvedHistory || prev.priceHistory,
         }))
 
-        // Background live-voucher refinement if Shopee queue is busy
         if ((data.voucherPending || !initialVoucher) && resolvedItemId) {
           const pollVoucher = async () => {
             try {

@@ -10,6 +10,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev --name init",
     "prisma:studio": "prisma studio",
+    "seed:catalog": "node scripts/seedCatalog.js",
     "test": "node --test \"tests/**/*.test.js\""
   },
   "dependencies": {

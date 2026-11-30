@@ -6,44 +6,52 @@ const router = express.Router();
 
 /**
  * POST /api/cashback/generate-link
- * Tự động gắn ?sub_id1={userId}&sub_id2={trackingId} vào link Shopee và bóc Hoa Hồng Xtra
+ * Tự động tạo link hoàn tiền đa sàn (Shopee Sub-ID Xtra + TikTok Shop AccessTrade CPS 20%)
  */
 router.post(
   "/generate-link",
   asyncHandler(async (req, res) => {
-    const { url, shopeeUrl, itemId, userId, trackingId } = req.body || {};
-    const targetUrl = url || shopeeUrl;
+    const { url, shopeeUrl, tiktokUrl, productUrl, itemId, userId, trackingId, price } =
+      req.body || {};
+    const targetUrl = url || shopeeUrl || tiktokUrl || productUrl;
 
     if (!targetUrl && !itemId) {
       return res.status(400).json({
         success: false,
-        message: "Thiếu đường dẫn sản phẩm Shopee (url) hoặc itemId",
+        message: "Thiếu đường dẫn sản phẩm (Shopee / TikTok Shop) hoặc itemId",
       });
     }
 
-    const xtraInfo = await cashbackService.extractXtraCommission(targetUrl || itemId, {
-      userId: userId || "guest",
-      trackingId: trackingId || `trk_${Date.now()}`,
-    });
+    const commissionInfo = await cashbackService.extractMultiPlatformCommission(
+      targetUrl || itemId,
+      {
+        userId: userId || "guest",
+        trackingId: trackingId || `trk_${Date.now()}`,
+        price,
+      }
+    );
 
     const subIdUrl = targetUrl
-      ? cashbackService.attachShopeeSubIds(
+      ? cashbackService.attachMultiPlatformSubIds(
           targetUrl,
           userId || "guest",
-          trackingId || xtraInfo.itemId || "dealping"
+          trackingId || commissionInfo.itemId || "dealping"
         )
-      : xtraInfo.affiliateUrl;
+      : commissionInfo.affiliateUrl;
 
     return res.status(200).json({
       success: true,
+      platform: commissionInfo.platform,
+      network: commissionInfo.network,
+      campaignName: commissionInfo.campaignName,
       affiliateUrl: subIdUrl,
-      cashbackAmount: xtraInfo.cashbackAmount,
-      isXtra: xtraInfo.isXtra,
-      sellerComFinal: xtraInfo.sellerComFinal,
-      shopeeComFinal: xtraInfo.shopeeComFinal,
-      totalCommission: xtraInfo.totalCommission,
+      cashbackAmount: commissionInfo.cashbackAmount,
+      isXtra: commissionInfo.isXtra,
+      sellerComFinal: commissionInfo.sellerComFinal,
+      shopeeComFinal: commissionInfo.shopeeComFinal,
+      totalCommission: commissionInfo.totalCommission,
       data: {
-        ...xtraInfo,
+        ...commissionInfo,
         affiliateUrl: subIdUrl,
       },
     });
@@ -52,7 +60,7 @@ router.post(
 
 /**
  * POST /api/cashback/orders
- * Tạo đơn Hoàn Tiền Xtra mới trong bảng CashbackOrder (status mặc định: PENDING)
+ * Tạo đơn Hoàn Tiền mới trong bảng CashbackOrder (status mặc định: PENDING)
  */
 router.post(
   "/orders",
@@ -79,20 +87,20 @@ router.post(
     }
 
     let finalCashbackAmount = cashbackAmount !== undefined ? Number(cashbackAmount) : null;
-    let finalCommissionRaw = commissionRaw !== null && commissionRaw !== undefined ? Number(commissionRaw) : null;
+    let finalCommissionRaw =
+      commissionRaw !== null && commissionRaw !== undefined ? Number(commissionRaw) : null;
     let finalIsXtra = Boolean(isXtra);
     let finalProductName = productName || null;
 
-    // Nếu chưa truyền cashbackAmount nhưng có productUrl hoặc itemId, tự động bóc Hoa hồng Xtra
     if ((finalCashbackAmount === null || isNaN(finalCashbackAmount)) && (productUrl || itemId)) {
-      const xtra = await cashbackService.extractXtraCommission(productUrl || itemId, {
+      const info = await cashbackService.extractMultiPlatformCommission(productUrl || itemId, {
         userId,
         trackingId,
       });
-      finalCashbackAmount = xtra.cashbackAmount;
-      finalCommissionRaw = xtra.totalCommission;
-      finalIsXtra = xtra.isXtra;
-      if (!finalProductName) finalProductName = xtra.productName;
+      finalCashbackAmount = info.cashbackAmount;
+      finalCommissionRaw = info.totalCommission;
+      finalIsXtra = info.isXtra;
+      if (!finalProductName) finalProductName = info.productName;
     }
 
     const order = await cashbackService.createCashbackOrder({
@@ -118,7 +126,7 @@ router.post(
 
 /**
  * GET /api/cashback/orders?userId=...
- * Lấy danh sách đơn Hoàn Tiền Xtra của user
+ * Lấy danh sách đơn Hoàn Tiền của user
  */
 router.get(
   "/orders",
@@ -141,4 +149,3 @@ router.get(
 );
 
 module.exports = router;
-

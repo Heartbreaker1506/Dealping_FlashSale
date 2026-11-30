@@ -10,6 +10,7 @@ export interface SlotAnalytics {
   originalPrice: number
   tiers: PriceTiers | null
   min90: number
+  median90?: number
   max90: number
   hasLiveHistory: boolean
   progressPct: number
@@ -70,7 +71,7 @@ export function getBePingPriceAdvice(analytics: SlotAnalytics): BePingAdviceResu
 
 /**
  * Extracts normalized pricing, 90-day history bar, fake-hike detection,
- * and +5% cashback estimate for any SlotItemState.
+ * and cashback estimate for any SlotItemState (ưu tiên 3 mốc BeeCost 90d từ Backend /preview).
  */
 export function computeSlotAnalytics(
   slot: SlotItemState,
@@ -112,13 +113,24 @@ export function computeSlotAnalytics(
     slot.priceHistory?.price?.map(Number).filter((p) => Number.isFinite(p) && p > 0) || []
   const hasLiveHistory = histPrices.length >= 2
 
-  let min90 = 0
-  let max90 = 0
-  let isFakeHike = false
+  let min90 = Number(slot.min90dPrice) > 0 ? Number(slot.min90dPrice) : 0
+  const median90 = Number(slot.median90dPrice) > 0 ? Number(slot.median90dPrice) : 0
+  let max90 = Number(slot.max90dPrice) > 0 ? Number(slot.max90dPrice) : 0
+  let isFakeHike = Boolean(slot.isFakeSale)
   let isNearBottom = false
 
   if (currentPrice > 0) {
-    if (hasLiveHistory) {
+    if (min90 > 0 && max90 > 0) {
+      min90 = Math.min(min90, currentPrice)
+      max90 = Math.max(max90, currentPrice)
+      const range = Math.max(1, max90 - min90)
+      const pct = ((currentPrice - min90) / range) * 100
+      isNearBottom = currentPrice <= min90 * 1.05 || pct <= 28
+      isFakeHike =
+        Boolean(slot.isFakeSale) ||
+        (!isNearBottom &&
+          ((median90 > 0 && currentPrice > median90 * 1.15) || pct >= 68))
+    } else if (hasLiveHistory) {
       const histMin = Math.min(...histPrices)
       const histMax = Math.max(...histPrices)
       min90 = Math.min(histMin, currentPrice)
@@ -128,7 +140,9 @@ export function computeSlotAnalytics(
       const pct = ((currentPrice - min90) / range) * 100
 
       isNearBottom = currentPrice <= histMin * 1.05 || pct <= 28
-      isFakeHike = !isNearBottom && (originalPrice > histMax * 1.15 || pct >= 68)
+      isFakeHike =
+        Boolean(slot.isFakeSale) ||
+        (!isNearBottom && (originalPrice > histMax * 1.15 || pct >= 68))
     } else {
       max90 = Math.max(originalPrice, currentPrice)
       if (slot.voucherPrice && slot.voucherPrice > 0 && slot.voucherPrice <= currentPrice) {
@@ -153,8 +167,13 @@ export function computeSlotAnalytics(
         )
       : 28
 
-  // +5% Cashback directly on selected Slot price
-  const cashbackAmount = currentPrice > 0 ? Math.round(currentPrice * 0.05) : 0
+  // Ưu tiên mức hoàn tiền Xtra / TikTok CPS từ Backend trả về, fallback +5%
+  const cashbackAmount =
+    slot.cashbackAmount && Number(slot.cashbackAmount) > 0
+      ? Number(slot.cashbackAmount)
+      : currentPrice > 0
+        ? Math.round(currentPrice * 0.05)
+        : 0
 
   return {
     slotNum,
@@ -164,6 +183,7 @@ export function computeSlotAnalytics(
     originalPrice,
     tiers,
     min90,
+    median90: median90 || undefined,
     max90,
     hasLiveHistory,
     progressPct,
