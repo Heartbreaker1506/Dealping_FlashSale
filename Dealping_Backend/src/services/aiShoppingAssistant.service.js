@@ -2,7 +2,8 @@ const axios = require("axios");
 const cashbackService = require("./cashback.service");
 const { getLocalCatalog } = require("../../scripts/seedCatalog");
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3-flash-preview";
+const GEMINI_FALLBACK_MODELS = ["gemini-3-flash-preview", "gemini-flash-latest", "gemini-2.5-flash"];
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 /**
@@ -432,6 +433,7 @@ async function chatWithAssistant({ message, history = [], userId = null } = {}) 
     });
   }
 
+  const activeModel = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GEMINI_API_KEY;
   if (!apiKey) {
     const fallback = buildDeterministic3StepResponse(state, mallProducts);
@@ -444,7 +446,7 @@ async function chatWithAssistant({ message, history = [], userId = null } = {}) 
         maxRating: 5.0,
         shopType: "SHOPEE_MALL",
       },
-      model: `${GEMINI_MODEL} (catalog-ready)`,
+      model: `${activeModel} (catalog-ready)`,
     };
   }
 
@@ -486,28 +488,48 @@ async function chatWithAssistant({ message, history = [], userId = null } = {}) 
       parts: [{ text: `${userMessage || "Xin chào, tư vấn giúp mình"}${promptHint}` }],
     });
 
-    const url = `${GEMINI_API_BASE}/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
+    const modelsToTry = Array.from(new Set([activeModel, ...GEMINI_FALLBACK_MODELS]));
+    let response = null;
+    let usedModel = activeModel;
+    let lastErr = null;
 
-    const response = await axios.post(
-      url,
-      {
-        systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }],
-        },
-        contents,
-        generationConfig: {
-          temperature: 0.4,
-          maxOutputTokens: 800,
-          responseMimeType: "application/json",
-        },
-      },
-      {
-        headers: { "Content-Type": "application/json" },
-        timeout: 10000,
+    for (const candidateModel of modelsToTry) {
+      try {
+        const url = `${GEMINI_API_BASE}/${candidateModel}:generateContent?key=${encodeURIComponent(
+          apiKey
+        )}`;
+        response = await axios.post(
+          url,
+          {
+            systemInstruction: {
+              parts: [{ text: SYSTEM_PROMPT }],
+            },
+            contents,
+            generationConfig: {
+              temperature: 0.4,
+              maxOutputTokens: 2048,
+              responseMimeType: "application/json",
+            },
+          },
+          {
+            headers: { "Content-Type": "application/json" },
+            timeout: 10000,
+          }
+        );
+        usedModel = candidateModel;
+        break;
+      } catch (modelErr) {
+        lastErr = modelErr;
+        const status = modelErr.response?.status;
+        if (status !== 404 && status !== 503 && status !== 429) {
+          throw modelErr;
+        }
       }
-    );
+    }
+
+    if (!response) {
+      throw lastErr || new Error("All Gemini Flash models failed");
+    }
 
     const rawText =
       response.data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
@@ -524,9 +546,12 @@ async function chatWithAssistant({ message, history = [], userId = null } = {}) 
       }
     }
 
+    const safeRawText =
+      rawText && !rawText.trim().startsWith("{") ? rawText : null;
+
     const finalReply =
       (parsed && (parsed.reply || parsed.text || parsed.message)) ||
-      rawText ||
+      safeRawText ||
       buildDeterministic3StepResponse(state, mallProducts).reply;
 
     const finalStep =
@@ -550,7 +575,7 @@ async function chatWithAssistant({ message, history = [], userId = null } = {}) 
         maxRating: 5.0,
         shopType: "SHOPEE_MALL",
       },
-      model: GEMINI_MODEL,
+      model: usedModel,
     };
   } catch (err) {
     console.warn("[AI Shopping Assistant] Gemini API fallback:", err.message);
@@ -564,7 +589,7 @@ async function chatWithAssistant({ message, history = [], userId = null } = {}) 
         maxRating: 5.0,
         shopType: "SHOPEE_MALL",
       },
-      model: `${GEMINI_MODEL} (fallback)`,
+      model: `${activeModel} (fallback)`,
     };
   }
 }
