@@ -43,9 +43,9 @@ const getChartHistory = asyncHandler(async (req, res) => {
 });
 
 const preview = asyncHandler(async (req, res) => {
-  const { url, shopeeUrl } = req.body;
+  const { url, shopeeUrl, userId } = req.body;
   const targetUrl = url || shopeeUrl;
-  const data = await trackingItemsService.previewTrackingItem(targetUrl);
+  const data = await trackingItemsService.previewTrackingItem(targetUrl, { userId });
   res.status(200).json({ success: true, data });
 });
 

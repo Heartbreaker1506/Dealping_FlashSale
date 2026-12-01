@@ -11,6 +11,7 @@ const feedbackRoutes = require("./routes/feedback.routes");
 const workerRoutes = require("./routes/worker.routes");
 const aiRoutes = require("./routes/ai.routes");
 const cashbackRoutes = require("./routes/cashback.routes");
+const proxyRoutes = require("./routes/proxy.routes");
 const firebaseAdmin = require("./config/firebase");
 
 const app = express();
@@ -29,6 +30,7 @@ app.use("/api/feedback", feedbackRoutes);
 app.use("/api/worker", workerRoutes);
 app.use("/api/ai", aiRoutes);
 app.use("/api/cashback", cashbackRoutes);
+app.use("/api", proxyRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

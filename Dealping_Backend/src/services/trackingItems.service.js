@@ -439,6 +439,7 @@ async function previewTrackingItem(urlParams, options = {}) {
         isFakeSale,
         cashbackAmount,
         estimatedCashback: cashbackAmount,
+        cashbackRatePercent: 5,
         priceHistory,
       };
     }
@@ -608,13 +609,20 @@ async function previewTrackingItem(urlParams, options = {}) {
       effectiveCheckPrice > median90dPrice * 1.15
   );
 
-  // Tính ước tính Hoàn tiền (Shopee Xtra / TikTok Shop CPS 20% / +5% mặc định cho SlotControlModal)
+  // Tính ước tính Hoàn tiền (Shopee Xtra / TikTok Shop CPS / +5% mặc định cho SlotControlModal)
   const cashbackAmount =
     sellerComFinal > 0
       ? Math.round(sellerComFinal * 0.7)
       : effectiveCheckPrice > 0
       ? Math.round(effectiveCheckPrice * (platform === "TIKTOK" ? 0.08 : 0.05))
       : 0;
+
+  const cashbackRatePercent =
+    effectiveCheckPrice > 0 && cashbackAmount > 0
+      ? Math.max(1, Math.round((cashbackAmount / effectiveCheckPrice) * 100))
+      : platform === "TIKTOK"
+      ? 8
+      : 5;
 
   return {
     productName,
@@ -636,7 +644,7 @@ async function previewTrackingItem(urlParams, options = {}) {
     isXtra,
     cashbackAmount,
     estimatedCashback: cashbackAmount,
-    cashbackRatePercent: platform === "TIKTOK" ? 20 : 5,
+    cashbackRatePercent,
     priceHistory,
   };
 }
