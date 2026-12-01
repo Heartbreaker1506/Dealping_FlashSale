@@ -1,6 +1,8 @@
 import { API_URL } from "../constants"
 import { urlParserService } from "./UrlParserService"
 
+const RENDER_API_URL = "https://api-dealping-be-flashsale.onrender.com"
+
 /**
  * TrackingApiService (OOP)
  * Encapsulates all backend HTTP communications, data synchronization, and fallback persistence.
@@ -10,6 +12,16 @@ export class TrackingApiService {
 
   constructor() {
     this.baseUrl = API_URL.replace(/\/$/, "")
+  }
+
+  private getCandidateBaseUrls(): string[] {
+    const candidates = [this.baseUrl]
+    if (this.baseUrl.includes("localhost") && !candidates.includes(RENDER_API_URL)) {
+      candidates.push(RENDER_API_URL)
+    } else if (!this.baseUrl.includes("localhost")) {
+      candidates.push("http://localhost:3000")
+    }
+    return candidates
   }
 
   /**
@@ -89,7 +101,7 @@ export class TrackingApiService {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
         },
-        5000
+        12000
       )
 
       if (response.ok) {
@@ -103,33 +115,34 @@ export class TrackingApiService {
         return json
       }
     } catch (err) {
-      console.warn("Primary API URL failed to save, trying fallback / local:", err)
+      console.warn("Primary API URL failed to save, trying fallback:", err)
     }
 
-    // Fallback 1: Local backend if dev is active
-    if (!this.baseUrl.includes("localhost")) {
-      try {
-        const localRes = await this.fetchWithTimeout(
-          "http://localhost:3000/api/tracking-items",
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          },
-          2500
+    // Fallback 1: Secondary endpoint (Render on localhost dev, or localhost:3000 in hybrid dev)
+    const fallbackBase = this.baseUrl.includes("localhost")
+      ? RENDER_API_URL
+      : "http://localhost:3000"
+    try {
+      const fallbackRes = await this.fetchWithTimeout(
+        `${fallbackBase}/api/tracking-items`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+        fallbackBase === RENDER_API_URL ? 12000 : 2500
+      )
+      if (fallbackRes.ok) {
+        const json = await fallbackRes.json()
+        saveLocalBackup(
+          json?.data?.id || "item-" + Date.now(),
+          json?.data?.productName ||
+            productName ||
+            urlParserService.extractCleanProductName(shopeeUrl)
         )
-        if (localRes.ok) {
-          const json = await localRes.json()
-          saveLocalBackup(
-            json?.data?.id || "item-" + Date.now(),
-            json?.data?.productName ||
-              productName ||
-              urlParserService.extractCleanProductName(shopeeUrl)
-          )
-          return json
-        }
-      } catch (e) {}
-    }
+        return json
+      }
+    } catch (e) {}
 
     // Fallback 2: LocalStorage guarantee
     const fallbackId = "item-" + Date.now()
@@ -190,33 +203,44 @@ export class TrackingApiService {
   }
 
   /**
-   * Fetches product preview data (title, prices, images, variants)
+   * Fetches product preview data (title, prices, 90d history, cashback, affiliateUrl, variants).
+   * Allows up to 18s for Render cold starts while warm calls respond in <2.5s.
    */
   public async fetchPreview(url: string): Promise<any> {
-    try {
-      const response = await this.fetchWithTimeout(
-        `${this.baseUrl}/api/tracking-items/preview`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ shopeeUrl: url, url }),
-        },
-        4500
-      )
-      if (response.ok) {
-        const result = await response.json()
-        if (
-          result &&
-          result.data &&
-          result.data.productName &&
-          !result.data.productName.includes("Không thể lấy") &&
-          !result.data.productName.includes("Could not get")
-        ) {
-          return result.data
+    const userId = this.getUserId()
+    const baseUrls = this.baseUrl.includes("localhost")
+      ? [this.baseUrl, RENDER_API_URL]
+      : [this.baseUrl]
+
+    for (const base of baseUrls) {
+      try {
+        const response = await this.fetchWithTimeout(
+          `${base}/api/tracking-items/preview`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ shopeeUrl: url, url, userId }),
+          },
+          base.includes("localhost") ? 3500 : 18000
+        )
+        if (response.ok) {
+          const result = await response.json()
+          const d = result?.data
+          const hasPrice =
+            Number(d?.price) > 0 ||
+            Number(d?.currentPrice) > 0 ||
+            Number(d?.voucherPrice) > 0
+          const hasValidName =
+            d?.productName &&
+            !d.productName.includes("Không thể lấy") &&
+            !d.productName.includes("Could not get")
+          if (d && (hasPrice || hasValidName)) {
+            return d
+          }
         }
+      } catch (e) {
+        console.warn(`Preview endpoint (${base}) unavailable:`, e)
       }
-    } catch (e) {
-      console.warn("Backend preview endpoint unavailable, using direct client fallback:", e)
     }
 
     const fallbackName = urlParserService.extractCleanProductName(url)
@@ -240,16 +264,23 @@ export class TrackingApiService {
   public async fetchLiveVoucher(
     itemId: string
   ): Promise<{ detectedPrice?: number | null; voucherPrice?: number | null }> {
-    try {
-      const response = await fetch(
-        `${this.baseUrl}/api/tracking-items/live-voucher/${encodeURIComponent(itemId)}`
-      )
-      if (response.ok) {
-        const result = await response.json()
-        return result.data || result
+    const baseUrls = this.getCandidateBaseUrls().filter(
+      (b) => b === this.baseUrl || b === RENDER_API_URL
+    )
+    for (const base of baseUrls) {
+      try {
+        const response = await this.fetchWithTimeout(
+          `${base}/api/tracking-items/live-voucher/${encodeURIComponent(itemId)}`,
+          {},
+          4500
+        )
+        if (response.ok) {
+          const result = await response.json()
+          return result.data || result
+        }
+      } catch (e) {
+        console.warn("Backend live-voucher endpoint query failed:", e)
       }
-    } catch (e) {
-      console.warn("Backend live-voucher endpoint query failed:", e)
     }
     return { detectedPrice: null, voucherPrice: null }
   }
@@ -258,26 +289,33 @@ export class TrackingApiService {
    * Fetches all tracking items for the current user (with localStorage fallback)
    */
   public async fetchTrackingItems(): Promise<any[]> {
-    try {
-      const res = await fetch(
-        `${this.baseUrl}/api/tracking-items?userId=${this.getUserId()}`
-      )
-      if (res.ok) {
-        const data = await res.json()
-        let apiList: any[] = []
-        if (data && (data.status === "success" || data.success === true)) {
-          apiList = data.data || []
-        } else if (Array.isArray(data)) {
-          apiList = data
-        } else if (data && data.data && Array.isArray(data.data)) {
-          apiList = data.data
+    const baseUrls = this.baseUrl.includes("localhost")
+      ? [this.baseUrl, RENDER_API_URL]
+      : [this.baseUrl]
+    for (const base of baseUrls) {
+      try {
+        const res = await this.fetchWithTimeout(
+          `${base}/api/tracking-items?userId=${this.getUserId()}`,
+          {},
+          base.includes("localhost") ? 3500 : 12000
+        )
+        if (res.ok) {
+          const data = await res.json()
+          let apiList: any[] = []
+          if (data && (data.status === "success" || data.success === true)) {
+            apiList = data.data || []
+          } else if (Array.isArray(data)) {
+            apiList = data
+          } else if (data && data.data && Array.isArray(data.data)) {
+            apiList = data.data
+          }
+          if (apiList.length > 0) {
+            return apiList
+          }
         }
-        if (apiList.length > 0) {
-          return apiList
-        }
+      } catch (err) {
+        console.warn("Lỗi tải tracking items từ server, thử fallback:", err)
       }
-    } catch (err) {
-      console.warn("Lỗi tải tracking items từ server, dùng local fallback:", err)
     }
 
     try {
@@ -426,20 +464,25 @@ export class TrackingApiService {
    * Fetches historical price points for an item
    */
   public async fetchPriceHistory(itemId: string | number): Promise<any> {
-    try {
-      const res = await this.fetchWithTimeout(
-        `${this.baseUrl}/api/deals/history/${itemId}`,
-        {},
-        3500
-      )
-      if (res.ok) {
-        const json = await res.json()
-        return json?.data || null
+    const baseUrls = this.baseUrl.includes("localhost")
+      ? [this.baseUrl, RENDER_API_URL]
+      : [this.baseUrl]
+    for (const base of baseUrls) {
+      try {
+        const res = await this.fetchWithTimeout(
+          `${base}/api/deals/history/${itemId}`,
+          {},
+          base.includes("localhost") ? 3500 : 10000
+        )
+        if (res.ok) {
+          const json = await res.json()
+          if (json?.data) return json.data
+        }
+      } catch {
+        // Try next candidate
       }
-      return null
-    } catch {
-      return null
     }
+    return null
   }
 
   /**

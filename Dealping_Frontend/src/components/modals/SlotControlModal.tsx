@@ -55,6 +55,7 @@ export function SlotControlModal({
     isFakeHike,
     isNearBottom,
     cashbackAmount,
+    cashbackRatePct,
     buyUrl,
   } = analytics
 
@@ -135,7 +136,7 @@ export function SlotControlModal({
                 )}
                 {cashbackAmount > 0 && (
                   <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-amber-500/15 text-amber-300 border border-amber-400/30">
-                    🎁 Hoàn +{pricingService.formatVND(cashbackAmount)} (5%)
+                    🎁 Hoàn +{pricingService.formatVND(cashbackAmount)} ({cashbackRatePct}%)
                   </span>
                 )}
               </div>

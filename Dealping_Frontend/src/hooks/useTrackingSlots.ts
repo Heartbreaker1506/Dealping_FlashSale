@@ -30,6 +30,8 @@ export interface SlotItemState {
   max90dPrice?: number | null
   isFakeSale?: boolean
   cashbackAmount?: number | null
+  cashbackRatePercent?: number | null
+  platform?: string | null
 }
 
 const createInitialSlotState = (defaultName = ""): SlotItemState => ({
@@ -60,6 +62,8 @@ const createInitialSlotState = (defaultName = ""): SlotItemState => ({
   max90dPrice: null,
   isFakeSale: false,
   cashbackAmount: null,
+  cashbackRatePercent: null,
+  platform: null,
 })
 
 const buildMockInspectFallback = (
@@ -268,32 +272,42 @@ export function useTrackingSlots(
                 }
               }
 
-              setSlot((prev) => ({
-                ...prev,
-                previewName: pName,
-                basePrice: rawPrice,
-                originalPrice: origPrice,
-                previewPrice: pricingService.formatVND(rawPrice),
-                voucherPrice: initialVoucher,
-                imageUrl: data.imageUrl || prev.imageUrl,
-                affiliateUrl: data.affiliateUrl || data.offerLink || prev.affiliateUrl,
-                targetPrice: pricingService.formatInputNumber(autoTarget),
-                variantOptions,
-                variant: firstVariant || prev.variant,
-                min90dPrice: data.min90dPrice ? Number(data.min90dPrice) : prev.min90dPrice,
-                median90dPrice: data.median90dPrice ? Number(data.median90dPrice) : prev.median90dPrice,
-                max90dPrice: data.max90dPrice ? Number(data.max90dPrice) : prev.max90dPrice,
-                isFakeSale: Boolean(data.isFakeSale),
-                cashbackAmount:
-                  data.cashbackAmount || data.estimatedCashback
-                    ? Number(data.cashbackAmount || data.estimatedCashback)
-                    : prev.cashbackAmount,
-                priceHistory:
-                  data.priceHistory?.labels?.length && data.priceHistory?.price?.length
-                    ? data.priceHistory
-                    : prev.priceHistory,
-                previewLoading: false,
-              }))
+              setSlot((prev) => {
+                // Guard: never overwrite populated Soi Giá values if passive preview returned empty/0
+                if (rawPrice <= 0 && !initialVoucher && prev.basePrice > 0) {
+                  return { ...prev, previewLoading: false }
+                }
+                return {
+                  ...prev,
+                  previewName: pName,
+                  basePrice: rawPrice,
+                  originalPrice: origPrice,
+                  previewPrice: pricingService.formatVND(rawPrice),
+                  voucherPrice: initialVoucher,
+                  imageUrl: data.imageUrl || prev.imageUrl,
+                  affiliateUrl: data.affiliateUrl || data.offerLink || prev.affiliateUrl,
+                  targetPrice: pricingService.formatInputNumber(autoTarget),
+                  variantOptions,
+                  variant: firstVariant || prev.variant,
+                  min90dPrice: data.min90dPrice ? Number(data.min90dPrice) : prev.min90dPrice,
+                  median90dPrice: data.median90dPrice ? Number(data.median90dPrice) : prev.median90dPrice,
+                  max90dPrice: data.max90dPrice ? Number(data.max90dPrice) : prev.max90dPrice,
+                  isFakeSale: Boolean(data.isFakeSale),
+                  cashbackAmount:
+                    data.cashbackAmount || data.estimatedCashback
+                      ? Number(data.cashbackAmount || data.estimatedCashback)
+                      : prev.cashbackAmount,
+                  cashbackRatePercent: data.cashbackRatePercent
+                    ? Number(data.cashbackRatePercent)
+                    : prev.cashbackRatePercent,
+                  platform: data.platform || prev.platform,
+                  priceHistory:
+                    data.priceHistory?.labels?.length && data.priceHistory?.price?.length
+                      ? data.priceHistory
+                      : prev.priceHistory,
+                  previewLoading: false,
+                }
+              })
 
               const resolvedItemId =
                 data.itemId ||
@@ -511,6 +525,10 @@ export function useTrackingSlots(
             data.cashbackAmount || data.estimatedCashback
               ? Number(data.cashbackAmount || data.estimatedCashback)
               : Math.round(effectivePrice * 0.05),
+          cashbackRatePercent: data.cashbackRatePercent
+            ? Number(data.cashbackRatePercent)
+            : targetSlot.cashbackRatePercent,
+          platform: data.platform || targetSlot.platform,
           priceHistory: resolvedHistory || targetSlot.priceHistory,
           previewLoading: false,
         }

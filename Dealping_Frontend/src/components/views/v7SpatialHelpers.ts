@@ -17,6 +17,7 @@ export interface SlotAnalytics {
   isFakeHike: boolean
   isNearBottom: boolean
   cashbackAmount: number
+  cashbackRatePct: number
   buyUrl: string
 }
 
@@ -175,6 +176,13 @@ export function computeSlotAnalytics(
         ? Math.round(currentPrice * 0.05)
         : 0
 
+  const cashbackRatePct =
+    slot.cashbackRatePercent && Number(slot.cashbackRatePercent) > 0
+      ? Number(slot.cashbackRatePercent)
+      : currentPrice > 0 && cashbackAmount > 0
+        ? Math.max(1, Math.round((cashbackAmount / currentPrice) * 100))
+        : 5
+
   return {
     slotNum,
     hasProduct,
@@ -190,6 +198,7 @@ export function computeSlotAnalytics(
     isFakeHike,
     isNearBottom,
     cashbackAmount,
+    cashbackRatePct,
     buyUrl: slot.affiliateUrl || slot.input || "",
   }
 }

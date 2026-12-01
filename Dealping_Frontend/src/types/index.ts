@@ -109,6 +109,8 @@ export interface SlotItemState {
   max90dPrice?: number | null
   isFakeSale?: boolean
   cashbackAmount?: number | null
+  cashbackRatePercent?: number | null
+  platform?: string | null
 }
 
 export interface ChartPoint {
@@ -145,5 +147,7 @@ export interface PreviewData {
   isFakeSale?: boolean
   cashbackAmount?: number | null
   estimatedCashback?: number | null
+  cashbackRatePercent?: number | null
+  platform?: string | null
   priceHistory?: { labels: string[]; price: number[] } | null
 }

@@ -230,16 +230,16 @@ export function MainView({
         const cbFormatted =
           analytics.cashbackAmount > 0
             ? pricingService.formatVND(analytics.cashbackAmount)
-            : "5 phần trăm"
+            : `${analytics.cashbackRatePct}%`
         speakWithLipSync(
-          `Đơn hàng này được hoàn tiền cộng năm phần trăm, tương đương ${cbFormatted}. Đang mở trang mua hàng cho bạn!`,
-          `Hoàn tiền +5% (${cbFormatted}) — Đang mở sàn mua hàng!`
+          `Đơn hàng này được hoàn tiền cộng ${analytics.cashbackRatePct} phần trăm, tương đương ${cbFormatted}. Đang mở trang mua hàng cho bạn!`,
+          `Hoàn tiền +${analytics.cashbackRatePct}% (${cbFormatted}) — Đang mở sàn mua hàng!`
         )
         window.open(analytics.buyUrl, "_blank", "noopener,noreferrer")
       } else {
         speakWithLipSync(
-          "Hãy dán link và bấm Soi Giá trước để mình tính hoàn tiền cộng năm phần trăm và mở link mua hàng nhé!",
-          "Dán link & Soi Giá để mở link nhận hoàn tiền +5%!"
+          `Hãy dán link và bấm Soi Giá trước để mình tính hoàn tiền cộng ${analytics.cashbackRatePct} phần trăm và mở link mua hàng nhé!`,
+          `Dán link & Soi Giá để mở link nhận hoàn tiền +${analytics.cashbackRatePct}%!`
         )
       }
       return
@@ -603,7 +603,7 @@ export function MainView({
                   </div>
                   <div>
                     <h4 className="text-xs font-bold text-white">
-                      Hoàn Tiền Shopee Mall (+5%)
+                      Hoàn Tiền Đa Sàn (+{analytics.cashbackRatePct}%)
                     </h4>
                     <p className="text-[10px] text-slate-400">
                       Trích hoa hồng trực tiếp về ví
@@ -616,7 +616,7 @@ export function MainView({
                     <>
                       <p className="text-[11px] text-emerald-400 font-bold">
                         +{pricingService.formatVND(analytics.cashbackAmount)} hoàn
-                        lại (+5%)
+                        lại (+{analytics.cashbackRatePct}%)
                       </p>
                       <p className="text-[10px] text-slate-400 mt-0.5">
                         Bấm để mở ngay link mua hàng →
