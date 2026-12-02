@@ -8,6 +8,8 @@ import {
 import { AppLayout } from "./components/layout"
 import { ViewRouter } from "./components/views"
 import { AppModalsContainer, AIChatDrawer } from "./components/modals"
+import { AIRecommendedProduct } from "./components/modals/AIChatDrawer"
+import { ARTryOnModal, ARTryOnProduct } from "./components/modals/ARTryOnModal"
 import { GlowingOrb3D } from "./components/ui"
 import {
   useToast,
@@ -16,6 +18,7 @@ import {
   usePriceChart,
   usePriceAlarm,
   useTrackingSlots,
+  InspectPrefillHint,
   useRadarBubbles,
   useFeedback,
 } from "./hooks"
@@ -33,6 +36,17 @@ export default function App() {
 
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isAIChatOpen, setIsAIChatOpen] = useState(false)
+  const [isARModalOpen, setIsARModalOpen] = useState(false)
+  const [arModalProduct, setArModalProduct] = useState<ARTryOnProduct | null>(
+    null
+  )
+  const [arModalSlotNum, setArModalSlotNum] = useState<number>(1)
+  const [externalInspectRequest, setExternalInspectRequest] = useState<{
+    slotNum: number
+    url: string
+    prefill?: InspectPrefillHint
+    nonce: number
+  } | null>(null)
   const slot1InputRef = useRef<HTMLInputElement>(null)
   const phoneScreenRef = useRef<HTMLDivElement>(null)
 
@@ -181,6 +195,62 @@ export default function App() {
   const currentRank = getRank(friendsInvited)
   const maxSlots = currentRank.slots
 
+  const handleOpenARModal = (
+    product: ARTryOnProduct | null,
+    slotNum = lastActiveSlot
+  ) => {
+    setArModalProduct(product)
+    setArModalSlotNum(slotNum)
+    setIsARModalOpen(true)
+  }
+
+  const handleInspectFromAI = (prod: AIRecommendedProduct) => {
+    const targetSlot =
+      lastActiveSlot >= 1 && lastActiveSlot <= 3 ? lastActiveSlot : 1
+    const inspectUrl = (prod.productUrl || prod.affiliateUrl || "").trim()
+    setIsAIChatOpen(false)
+    if (view !== "main") {
+      setView("main")
+    }
+    if (!inspectUrl) {
+      showToast(
+        "⚠️ Sản phẩm chưa có link gốc",
+        "Vui lòng mở trang sàn bằng nút Hoàn Tiền.",
+        "⚠️"
+      )
+      return
+    }
+    setExternalInspectRequest({
+      slotNum: targetSlot,
+      url: inspectUrl,
+      prefill: {
+        productName: prod.productName,
+        price: prod.price,
+        originalPrice: prod.originalPrice,
+        min90dPrice: prod.min90dPrice,
+        median90dPrice: prod.median90dPrice,
+        max90dPrice: prod.max90dPrice,
+        cashbackAmount: prod.cashbackAmount,
+        imageUrl: prod.imageUrl,
+        affiliateUrl: prod.affiliateUrl || prod.productUrl,
+        platform: prod.platform,
+      },
+      nonce: Date.now(),
+    })
+  }
+
+  const handleTryARFromAI = (prod: AIRecommendedProduct) => {
+    handleOpenARModal(
+      {
+        productName: prod.productName,
+        imageUrl: prod.imageUrl,
+        price: prod.price,
+        buyUrl: prod.affiliateUrl || prod.productUrl,
+      },
+      lastActiveSlot >= 1 && lastActiveSlot <= 3 ? lastActiveSlot : 1
+    )
+  }
+
   return (
     <AppLayout
       phoneScreenRef={phoneScreenRef}
@@ -284,6 +354,8 @@ export default function App() {
         onOpenFeedback={() => setView("feedback")}
         onBlockedFeedbackClick={() => setView("feedback")}
         onOpenAIChat={() => setIsAIChatOpen(true)}
+        onOpenARModal={handleOpenARModal}
+        externalInspectRequest={externalInspectRequest}
       />
 
       {/* Floating AI 3D Launcher (only for secondary sub-views outside main/onboarding) */}
@@ -310,6 +382,16 @@ export default function App() {
         slot2={slot2}
         slot3={slot3}
         activeSlotNum={lastActiveSlot}
+        onInspectProduct={handleInspectFromAI}
+        onTryARProduct={handleTryARFromAI}
+      />
+
+      {/* Unified 3D AR Virtual Try-On Modal (z-[60] stacks smoothly over AI Chat or Main) */}
+      <ARTryOnModal
+        isOpen={isARModalOpen}
+        onClose={() => setIsARModalOpen(false)}
+        product={arModalProduct}
+        slotNum={arModalSlotNum}
       />
 
       {/* Consolidated Modals */}

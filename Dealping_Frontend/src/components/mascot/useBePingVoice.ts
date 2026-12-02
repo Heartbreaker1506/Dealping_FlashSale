@@ -6,27 +6,37 @@ import { API_URL } from "../../constants"
  */
 let sharedAudioCtx: AudioContext | null = null
 
-export function playWheelTick(): void {
+function getOrCreateAudioContext(): AudioContext | null {
   try {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext
-    if (!AudioCtx) return
+    if (!AudioCtx) return null
     if (!sharedAudioCtx) {
       sharedAudioCtx = new AudioCtx()
     }
     if (sharedAudioCtx.state === "suspended") {
       void sharedAudioCtx.resume()
     }
-    const now = sharedAudioCtx.currentTime
-    const osc = sharedAudioCtx.createOscillator()
-    const gain = sharedAudioCtx.createGain()
+    return sharedAudioCtx
+  } catch {
+    return null
+  }
+}
+
+export function playWheelTick(): void {
+  try {
+    const ctx = getOrCreateAudioContext()
+    if (!ctx) return
+    const now = ctx.currentTime
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
     osc.frequency.setValueAtTime(800, now)
     gain.gain.setValueAtTime(0.06, now)
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.02)
     osc.connect(gain)
-    gain.connect(sharedAudioCtx.destination)
+    gain.connect(ctx.destination)
     osc.start(now)
     osc.stop(now + 0.02)
   } catch {
@@ -34,11 +44,13 @@ export function playWheelTick(): void {
   }
 }
 
+export const WAVEFORM_BAR_COUNT = 17
+
 export interface BePingVoiceState {
   isSpeaking: boolean
   promptText: string
   subHint: string
-  wordPulseBoostRef: React.MutableRefObject<number>
+  audioBarsRef: React.MutableRefObject<number[]>
   speakWithLipSync: (
     speechText: string,
     displayPrompt?: string,
@@ -50,22 +62,28 @@ export interface BePingVoiceState {
 }
 
 const DEFAULT_PROMPT = '"Hôm nay bạn cần mua món gì?"'
-const DEFAULT_HINT = "Chạm vào Bé Ping để nghe giọng nói & xem nhép miệng LED"
+const DEFAULT_HINT = "Chạm vào Bé Ping để nghe giọng AI & trò chuyện"
 const RENDER_API_URL = "https://api-dealping-be-flashsale.onrender.com"
 
+// Memory cache so repeating common prompts speaks immediately with zero re-fetch latency
+const ttsCache = new Map<string, string>()
+
 /**
- * Controls Bé Ping speech synthesis synchronized with 60FPS visor LED lip-sync.
- * Uses Backend Edge-TTS (vi-VN-HoaiMyNeural via POST /api/ai/tts) as primary voice engine
- * so mobile & desktop browsers always speak clearly, with Web Speech API as fallback.
+ * Controls Bé Ping speech synthesis strictly via Backend Edge-TTS (POST /api/ai/tts, vi-VN-HoaiMyNeural).
+ * Window.speechSynthesis is intentionally removed so Vietnamese text never falls back to English-accent speech.
+ * Provides real-time Web Audio AnalyserNode frequency levels in `audioBarsRef` for the Cyan-Violet waveform.
  */
 export function useBePingVoice(): BePingVoiceState {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [promptText, setPromptText] = useState(DEFAULT_PROMPT)
   const [subHint, setSubHint] = useState(DEFAULT_HINT)
-  const wordPulseBoostRef = useRef(0)
+
+  const audioBarsRef = useRef<number[]>(
+    Array.from({ length: WAVEFORM_BAR_COUNT }, () => 0.12)
+  )
   const endTimerRef = useRef<number | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
-  const pulseIntervalRef = useRef<number | null>(null)
+  const analyserRafRef = useRef<number | null>(null)
   const speechSeqRef = useRef(0)
 
   const clearEndTimer = useCallback(() => {
@@ -75,11 +93,19 @@ export function useBePingVoice(): BePingVoiceState {
     }
   }, [])
 
-  const stopCurrentAudio = useCallback(() => {
-    if (pulseIntervalRef.current !== null) {
-      window.clearInterval(pulseIntervalRef.current)
-      pulseIntervalRef.current = null
+  const stopWaveformLoop = useCallback(() => {
+    if (analyserRafRef.current !== null) {
+      window.cancelAnimationFrame(analyserRafRef.current)
+      analyserRafRef.current = null
     }
+    audioBarsRef.current = Array.from(
+      { length: WAVEFORM_BAR_COUNT },
+      () => 0.12
+    )
+  }, [])
+
+  const stopCurrentAudio = useCallback(() => {
+    stopWaveformLoop()
     if (audioRef.current) {
       try {
         audioRef.current.pause()
@@ -87,17 +113,11 @@ export function useBePingVoice(): BePingVoiceState {
       } catch {}
       audioRef.current = null
     }
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel()
-      } catch {}
-    }
-  }, [])
+  }, [stopWaveformLoop])
 
   const pulseAura = useCallback(
-    (durationMs = 2800) => {
+    (durationMs = 2400) => {
       clearEndTimer()
-      wordPulseBoostRef.current = 0.35
       setIsSpeaking(true)
       endTimerRef.current = window.setTimeout(() => {
         setIsSpeaking(false)
@@ -107,33 +127,65 @@ export function useBePingVoice(): BePingVoiceState {
     [clearEndTimer]
   )
 
-  const fallbackBrowserTTS = useCallback(
-    (speechText: string, estimatedDuration: number) => {
-      pulseAura(estimatedDuration)
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        try {
-          window.speechSynthesis.cancel()
-          const utter = new SpeechSynthesisUtterance(speechText)
-          utter.lang = "vi-VN"
-          utter.rate = 1.05
-          utter.onboundary = () => {
-            wordPulseBoostRef.current = 0.45
-          }
-          utter.onend = () => {
-            clearEndTimer()
-            setIsSpeaking(false)
-          }
-          utter.onerror = () => {
-            clearEndTimer()
-            setIsSpeaking(false)
-          }
-          window.speechSynthesis.speak(utter)
-        } catch {
-          // Visual lip-sync continues via estimatedDuration fallback
+  const startAnalyserLoop = useCallback(
+    (audio: HTMLAudioElement) => {
+      stopWaveformLoop()
+      let analyser: AnalyserNode | null = null
+      let freqData: Uint8Array<ArrayBuffer> | null = null
+
+      try {
+        const ctx = getOrCreateAudioContext()
+        if (ctx) {
+          const source = ctx.createMediaElementSource(audio)
+          analyser = ctx.createAnalyser()
+          analyser.fftSize = 64
+          analyser.smoothingTimeConstant = 0.72
+          source.connect(analyser)
+          analyser.connect(ctx.destination)
+          freqData = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount))
         }
+      } catch {
+        // Fallback smoothly to harmonic energy modulation if AudioContext cannot bind
+        analyser = null
       }
+
+      const tick = (now: number) => {
+        if (audio.paused || audio.ended) return
+        const t = now * 0.001
+
+        if (analyser && freqData) {
+          analyser.getByteFrequencyData(freqData)
+          const nextBars: number[] = []
+          const mid = Math.floor(WAVEFORM_BAR_COUNT / 2)
+          for (let i = 0; i < WAVEFORM_BAR_COUNT; i++) {
+            // Symmetric spectrum energy peaking at center
+            const distFromCenter = Math.abs(i - mid)
+            const binIdx = Math.min(freqData.length - 1, distFromCenter + 1)
+            const amp = freqData[binIdx] / 255
+            nextBars.push(Math.max(0.14, Math.min(1, amp * 1.28)))
+          }
+          audioBarsRef.current = nextBars
+        } else {
+          const nextBars: number[] = []
+          const mid = Math.floor(WAVEFORM_BAR_COUNT / 2)
+          for (let i = 0; i < WAVEFORM_BAR_COUNT; i++) {
+            const distFromCenter = Math.abs(i - mid) / mid
+            const envelope = 1 - distFromCenter * 0.55
+            const wave =
+              0.38 +
+              0.32 * Math.sin(t * 14 + i * 0.7) +
+              0.22 * Math.cos(t * 21 - i * 0.4)
+            nextBars.push(Math.max(0.14, Math.min(1, wave * envelope)))
+          }
+          audioBarsRef.current = nextBars
+        }
+
+        analyserRafRef.current = window.requestAnimationFrame(tick)
+      }
+
+      analyserRafRef.current = window.requestAnimationFrame(tick)
     },
-    [clearEndTimer, pulseAura]
+    [stopWaveformLoop]
   )
 
   const speakWithLipSync = useCallback(
@@ -152,9 +204,13 @@ export function useBePingVoice(): BePingVoiceState {
 
       const currentSeq = ++speechSeqRef.current
       stopCurrentAudio()
+      clearEndTimer()
+
+      // Unlock shared AudioContext synchronously inside user gesture call stack
+      getOrCreateAudioContext()
 
       const wordCount = trimmed.split(/\s+/).length
-      const estimatedDuration = Math.max(2400, wordCount * 280)
+      const estimatedDuration = Math.max(2400, wordCount * 290)
       pulseAura(estimatedDuration)
 
       const baseUrl = API_URL.replace(/\/$/, "")
@@ -163,11 +219,14 @@ export function useBePingVoice(): BePingVoiceState {
         : [baseUrl]
 
       const fetchTtsDataUrl = async (): Promise<string> => {
+        const cached = ttsCache.get(trimmed)
+        if (cached) return cached
+
         for (const candidate of candidateUrls) {
           const controller = new AbortController()
           const timer = window.setTimeout(
             () => controller.abort(),
-            candidate.includes("localhost") ? 2500 : 12000
+            candidate.includes("localhost") ? 2500 : 15000
           )
           try {
             const res = await fetch(`${candidate}/api/ai/tts`, {
@@ -187,14 +246,17 @@ export function useBePingVoice(): BePingVoiceState {
               (json?.audioBase64
                 ? `data:audio/mpeg;base64,${json.audioBase64}`
                 : null)
-            if (url) return url
+            if (url) {
+              ttsCache.set(trimmed, url)
+              return url
+            }
           } catch {
             // Try next candidate backend
           } finally {
             window.clearTimeout(timer)
           }
         }
-        throw new Error("TTS unavailable")
+        throw new Error("Edge-TTS unavailable")
       }
 
       fetchTtsDataUrl()
@@ -202,50 +264,46 @@ export function useBePingVoice(): BePingVoiceState {
           if (speechSeqRef.current !== currentSeq) return
 
           const audio = new Audio(dataUrl)
+          audio.crossOrigin = "anonymous"
           audioRef.current = audio
 
           audio.onplay = () => {
             clearEndTimer()
             setIsSpeaking(true)
-            wordPulseBoostRef.current = 0.45
-            if (pulseIntervalRef.current !== null) {
-              window.clearInterval(pulseIntervalRef.current)
-            }
-            pulseIntervalRef.current = window.setInterval(() => {
-              wordPulseBoostRef.current = 0.28 + Math.random() * 0.25
-            }, 180)
+            startAnalyserLoop(audio)
           }
 
           audio.onended = () => {
             clearEndTimer()
-            if (pulseIntervalRef.current !== null) {
-              window.clearInterval(pulseIntervalRef.current)
-              pulseIntervalRef.current = null
-            }
+            stopWaveformLoop()
             setIsSpeaking(false)
             audioRef.current = null
           }
 
           audio.onerror = () => {
             clearEndTimer()
-            if (pulseIntervalRef.current !== null) {
-              window.clearInterval(pulseIntervalRef.current)
-              pulseIntervalRef.current = null
-            }
+            stopWaveformLoop()
             setIsSpeaking(false)
             audioRef.current = null
           }
 
           return audio.play().catch(() => {
-            fallbackBrowserTTS(trimmed, estimatedDuration)
+            // If autoplay blocked on first gestureless event, settle cleanly without robotic English fallback
+            stopWaveformLoop()
+            setIsSpeaking(false)
           })
         })
         .catch(() => {
-          if (speechSeqRef.current !== currentSeq) return
-          fallbackBrowserTTS(trimmed, estimatedDuration)
+          // Visual aura continues peacefully until estimatedDuration expires — zero broken English TTS
         })
     },
-    [clearEndTimer, fallbackBrowserTTS, pulseAura, stopCurrentAudio]
+    [
+      clearEndTimer,
+      pulseAura,
+      startAnalyserLoop,
+      stopCurrentAudio,
+      stopWaveformLoop,
+    ]
   )
 
   const setPromptDisplay = useCallback(
@@ -262,16 +320,16 @@ export function useBePingVoice(): BePingVoiceState {
 
   const triggerWelcomeSpeech = useCallback(() => {
     speakWithLipSync(
-      "Hôm nay bạn cần mua món gì? Bạn có muốn DealPing lọc ra các shop năm sao giá tốt nhất cho bạn không?",
+      "Chào bạn! Hôm nay bạn cần tìm mua món gì? Bạn có muốn Bé Ping lọc các shop năm sao và soi giá 90 ngày giúp bạn không?",
       "Hôm nay bạn cần mua món gì?",
-      "Đang kích hoạt giọng nói AI & nhép miệng LED 60FPS"
+      "Giọng đọc AI tiếng Việt • Sẵn sàng soi đáy 90 ngày"
     )
   }, [speakWithLipSync])
 
   useEffect(() => {
     const introTimer = window.setTimeout(() => {
-      pulseAura(2600)
-    }, 500)
+      pulseAura(2200)
+    }, 400)
     return () => {
       window.clearTimeout(introTimer)
       clearEndTimer()
@@ -283,7 +341,7 @@ export function useBePingVoice(): BePingVoiceState {
     isSpeaking,
     promptText,
     subHint,
-    wordPulseBoostRef,
+    audioBarsRef,
     speakWithLipSync,
     setPromptDisplay,
     triggerWelcomeSpeech,

@@ -13,6 +13,8 @@
   "dependencies": {
     "@capacitor/android": "^8.5.3",
     "@capacitor/core": "^8.5.3",
+    "@imgly/background-removal": "^1.7.0",
+    "@mediapipe/tasks-vision": "^1.2.3",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.49.0",
     "react": "^19.0.0",

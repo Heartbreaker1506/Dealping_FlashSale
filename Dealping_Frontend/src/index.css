@@ -920,3 +920,33 @@ html {
 .tactile-btn:active {
   transform: scale(0.96);
 }
+
+/* Natural gentle bobbing & speaking bounce for transparent Bé Ping */
+@keyframes be-ping-bob {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-7px) scale(1.015);
+  }
+}
+
+@keyframes be-ping-speak {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  30% {
+    transform: translateY(-6px) scale(1.025, 0.985);
+  }
+  65% {
+    transform: translateY(1px) scale(0.99, 1.02);
+  }
+}
+
+.be-ping-float {
+  animation: be-ping-bob 3.6s ease-in-out infinite;
+}
+
+.be-ping-speaking-bounce {
+  animation: be-ping-speak 0.72s ease-in-out infinite;
+}

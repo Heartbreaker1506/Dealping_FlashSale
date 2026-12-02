@@ -2,6 +2,19 @@ import { useState, useEffect, useCallback } from "react"
 import { trackingApiService, pricingService, urlParserService } from "../services"
 import { OrderDetailData } from "../types"
 
+export interface InspectPrefillHint {
+  productName?: string
+  price?: number
+  originalPrice?: number
+  min90dPrice?: number
+  median90dPrice?: number
+  max90dPrice?: number
+  cashbackAmount?: number
+  imageUrl?: string
+  affiliateUrl?: string
+  platform?: string
+}
+
 export interface SlotItemState {
   itemId: string | null
   input: string
@@ -114,6 +127,92 @@ const buildMockInspectFallback = (
     },
     advice:
       "Đang dùng dữ liệu mô phỏng (Đáy 79.650đ - Nay 106.650đ - Đỉnh 137.000đ) để bạn test mượt luồng Soi Giá.",
+    previewLoading: false,
+  }
+}
+
+const buildCatalogInspectFallback = (
+  cleanUrl: string,
+  prev: SlotItemState,
+  slotNum: number,
+  prefill: InspectPrefillHint,
+  partialPreview?: any
+): Partial<SlotItemState> => {
+  const curPrice = Number(prefill.price) || 0
+  const peakPrice = Math.max(
+    curPrice,
+    Number(partialPreview?.max90dPrice) || Number(prefill.max90dPrice) || Number(prefill.originalPrice) || Math.round((curPrice * 1.25) / 1000) * 1000
+  )
+  const bottomPrice = Math.min(
+    curPrice,
+    Number(partialPreview?.min90dPrice) || Number(prefill.min90dPrice) || Math.round((curPrice * 0.85) / 1000) * 1000
+  )
+  const medianPrice =
+    Number(partialPreview?.median90dPrice) ||
+    Number(prefill.median90dPrice) ||
+    Math.round((bottomPrice + peakPrice) / 2)
+  const name =
+    (partialPreview?.productName &&
+    partialPreview.productName !== "Sản phẩm Shopee" &&
+    !partialPreview.productName.includes("Không thể lấy")
+      ? partialPreview.productName
+      : prefill.productName) || `Sản phẩm Slot 0${slotNum}`
+  const targetNum = pricingService.calculateDefaultTarget(curPrice, peakPrice, null)
+  const cbAmount =
+    Number(partialPreview?.cashbackAmount) ||
+    Number(prefill.cashbackAmount) ||
+    Math.round(curPrice * 0.05)
+
+  return {
+    input: cleanUrl,
+    expanded: true,
+    previewName: name,
+    productName: prev.active ? name : prev.productName,
+    basePrice: curPrice,
+    originalPrice: peakPrice,
+    previewPrice: pricingService.formatVND(curPrice),
+    voucherPrice: null,
+    imageUrl: partialPreview?.imageUrl || prefill.imageUrl || prev.imageUrl,
+    affiliateUrl:
+      partialPreview?.affiliateUrl ||
+      prefill.affiliateUrl ||
+      prev.affiliateUrl ||
+      cleanUrl,
+    targetPrice: pricingService.formatInputNumber(targetNum),
+    min90dPrice: bottomPrice,
+    median90dPrice: medianPrice,
+    max90dPrice: peakPrice,
+    isFakeSale: curPrice > medianPrice * 1.15,
+    cashbackAmount: cbAmount,
+    cashbackRatePercent:
+      curPrice > 0 && cbAmount > 0
+        ? Math.max(1, Math.round((cbAmount / curPrice) * 100))
+        : 5,
+    platform: partialPreview?.platform || prefill.platform || prev.platform,
+    priceHistory:
+      partialPreview?.priceHistory?.labels?.length &&
+      partialPreview?.priceHistory?.price?.length
+        ? partialPreview.priceHistory
+        : {
+            labels: [
+              "90d trước",
+              "60d trước",
+              "45d trước",
+              "30d trước",
+              "14d trước",
+              "7d trước",
+              "Hôm nay",
+            ],
+            price: [
+              peakPrice,
+              Math.round((peakPrice + medianPrice) / 2),
+              medianPrice,
+              bottomPrice,
+              Math.round((bottomPrice + curPrice) / 2),
+              medianPrice,
+              curPrice,
+            ],
+          },
     previewLoading: false,
   }
 }
@@ -411,7 +510,11 @@ export function useTrackingSlots(
 
   // Explicit Soi Giá action: fetches /preview (<2.5s) with 3-point 90d stats, isFakeSale, cashbackAmount & priceHistory
   const handleInspectPrice = useCallback(
-    async (slotNum: number, overrideUrl?: string): Promise<SlotItemState | null> => {
+    async (
+      slotNum: number,
+      overrideUrl?: string,
+      prefillProduct?: InspectPrefillHint
+    ): Promise<SlotItemState | null> => {
       const targetSlot = slotNum === 2 ? slot2 : slotNum === 3 ? slot3 : slot1
       const setSlot = slotNum === 2 ? setSlot2 : slotNum === 3 ? setSlot3 : setSlot1
       const rawUrl = (overrideUrl ?? targetSlot.input).trim()
@@ -435,16 +538,34 @@ export function useTrackingSlots(
         const data = await trackingApiService.fetchPreview(cleanUrl)
         const pName =
           data.productName &&
+          data.productName !== "Sản phẩm Shopee" &&
           !data.productName.includes("Không thể lấy") &&
           !data.productName.includes("Could not get")
             ? data.productName
-            : urlParserService.extractCleanProductName(cleanUrl)
+            : prefillProduct?.productName ||
+              urlParserService.extractCleanProductName(cleanUrl)
 
         const resolvedRawPrice = Number(data.price) || Number(data.currentPrice) || 0
         const initialVoucher =
           data.voucherPrice && Number(data.voucherPrice) > 0 ? Number(data.voucherPrice) : null
 
         if (resolvedRawPrice <= 0 && !initialVoucher) {
+          if (prefillProduct?.price && prefillProduct.price > 0) {
+            const catalogFields = buildCatalogInspectFallback(
+              cleanUrl,
+              targetSlot,
+              slotNum,
+              prefillProduct,
+              data
+            )
+            const catalogState: SlotItemState = {
+              ...targetSlot,
+              ...catalogFields,
+            }
+            setSlot((prev) => ({ ...prev, ...catalogFields }))
+            return catalogState
+          }
+
           const mockFields = buildMockInspectFallback(cleanUrl, targetSlot, slotNum)
           const mockState: SlotItemState = {
             ...targetSlot,
@@ -512,23 +633,33 @@ export function useTrackingSlots(
           originalPrice: origPrice,
           previewPrice: pricingService.formatVND(rawPrice),
           voucherPrice: initialVoucher,
-          imageUrl: data.imageUrl || targetSlot.imageUrl,
-          affiliateUrl: data.affiliateUrl || data.offerLink || targetSlot.affiliateUrl,
+          imageUrl: data.imageUrl || prefillProduct?.imageUrl || targetSlot.imageUrl,
+          affiliateUrl:
+            data.affiliateUrl ||
+            data.offerLink ||
+            prefillProduct?.affiliateUrl ||
+            targetSlot.affiliateUrl,
           targetPrice: pricingService.formatInputNumber(autoTarget),
           variantOptions,
           variant: firstVariant || targetSlot.variant,
-          min90dPrice: data.min90dPrice ? Number(data.min90dPrice) : targetSlot.min90dPrice,
-          median90dPrice: data.median90dPrice ? Number(data.median90dPrice) : targetSlot.median90dPrice,
-          max90dPrice: data.max90dPrice ? Number(data.max90dPrice) : targetSlot.max90dPrice,
+          min90dPrice: data.min90dPrice
+            ? Number(data.min90dPrice)
+            : prefillProduct?.min90dPrice || targetSlot.min90dPrice,
+          median90dPrice: data.median90dPrice
+            ? Number(data.median90dPrice)
+            : prefillProduct?.median90dPrice || targetSlot.median90dPrice,
+          max90dPrice: data.max90dPrice
+            ? Number(data.max90dPrice)
+            : prefillProduct?.max90dPrice || targetSlot.max90dPrice,
           isFakeSale: Boolean(data.isFakeSale),
           cashbackAmount:
             data.cashbackAmount || data.estimatedCashback
               ? Number(data.cashbackAmount || data.estimatedCashback)
-              : Math.round(effectivePrice * 0.05),
+              : prefillProduct?.cashbackAmount || Math.round(effectivePrice * 0.05),
           cashbackRatePercent: data.cashbackRatePercent
             ? Number(data.cashbackRatePercent)
             : targetSlot.cashbackRatePercent,
-          platform: data.platform || targetSlot.platform,
+          platform: data.platform || prefillProduct?.platform || targetSlot.platform,
           priceHistory: resolvedHistory || targetSlot.priceHistory,
           previewLoading: false,
         }
@@ -581,6 +712,21 @@ export function useTrackingSlots(
 
         return updatedState
       } catch {
+        if (prefillProduct?.price && prefillProduct.price > 0) {
+          const catalogFields = buildCatalogInspectFallback(
+            cleanUrl,
+            targetSlot,
+            slotNum,
+            prefillProduct
+          )
+          const catalogState: SlotItemState = {
+            ...targetSlot,
+            ...catalogFields,
+          }
+          setSlot((prev) => ({ ...prev, ...catalogFields }))
+          return catalogState
+        }
+
         const mockFields = buildMockInspectFallback(cleanUrl, targetSlot, slotNum)
         const fallbackState: SlotItemState = {
           ...targetSlot,

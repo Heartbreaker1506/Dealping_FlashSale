@@ -1,0 +1,992 @@
+import React, { useCallback, useEffect, useRef, useState } from "react"
+import {
+  Camera,
+  Download,
+  ImagePlus,
+  RefreshCw,
+  RotateCcw,
+  ShoppingBag,
+  Sparkles,
+  Upload,
+  X,
+} from "lucide-react"
+import {
+  ArCutoutStage,
+  CutoutRecord,
+  cutProductImageWithCache,
+  listCachedCutouts,
+  preloadBackgroundRemoval,
+} from "../../services"
+import { pricingService } from "../../services"
+
+export interface ARTryOnProduct {
+  productName: string
+  imageUrl?: string | null
+  price?: number
+  buyUrl?: string | null
+}
+
+interface ARTryOnModalProps {
+  isOpen: boolean
+  onClose: () => void
+  product: ARTryOnProduct | null
+  slotNum?: number
+}
+
+interface PoseSmoothingState {
+  hasPose: boolean
+  cx: number
+  cy: number
+  width: number
+  height: number
+  angle: number
+}
+
+const DEFAULT_DEMO_GARMENT =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 360">
+      <defs>
+        <linearGradient id="t" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#22d3ee"/>
+          <stop offset="55%" stop-color="#3b82f6"/>
+          <stop offset="100%" stop-color="#a855f7"/>
+        </linearGradient>
+      </defs>
+      <path d="M98 28 C125 56 195 56 222 28 L296 76 L266 154 L228 134 L228 334 L92 334 L92 134 L54 154 L24 76 Z"
+        fill="url(#t)" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+      <path d="M126 42 Q160 72 194 42" fill="none" stroke="#0f172a" stroke-width="5" opacity="0.45"/>
+      <text x="160" y="190" font-family="system-ui,sans-serif" font-size="22" font-weight="900" fill="#ffffff" text-anchor="middle" opacity="0.92">DEALPING</text>
+      <text x="160" y="216" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#e0f2fe" text-anchor="middle" opacity="0.85">3D AR DEMO FIT</text>
+    </svg>`
+  )
+
+const STAGE_LABELS: Record<ArCutoutStage, string> = {
+  "cache-hit": "⚡ Đã tải từ IndexedDB Cache",
+  fetching: "🌐 Đang tải ảnh qua Proxy CORS...",
+  "removing-bg": "✂️ AI đang tách nền trực tiếp...",
+  saving: "💾 Đang lưu vào Tủ Đồ Cache...",
+  ready: "✅ Đã tách nền PNG trong suốt",
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t
+}
+
+export function ARTryOnModal({
+  isOpen,
+  onClose,
+  product,
+  slotNum = 1,
+}: ARTryOnModalProps) {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const portraitFileInputRef = useRef<HTMLInputElement | null>(null)
+  const garmentFileInputRef = useRef<HTMLInputElement | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const landmarkerRef = useRef<any>(null)
+  const rafRef = useRef<number | null>(null)
+  const garmentImgRef = useRef<HTMLImageElement | null>(null)
+  const portraitImgRef = useRef<HTMLImageElement | null>(null)
+  const poseStateRef = useRef<PoseSmoothingState>({
+    hasPose: false,
+    cx: 0.5,
+    cy: 0.44,
+    width: 0.5,
+    height: 0.5,
+    angle: 0,
+  })
+
+  const [cutoutUrl, setCutoutUrl] = useState<string>("")
+  const [cutoutStatus, setCutoutStatus] = useState<string>(
+    "Sẵn sàng tách nền AR"
+  )
+  const [cutoutProgress, setCutoutProgress] = useState<number>(0)
+  const [isCutting, setIsCutting] = useState<boolean>(false)
+  const [cutoutError, setCutoutError] = useState<string | null>(null)
+  const [fromCache, setFromCache] = useState<boolean>(false)
+  const [wardrobeList, setWardrobeList] = useState<CutoutRecord[]>([])
+
+  const [activeProductTitle, setActiveProductTitle] = useState<string>(
+    "Áo Thun Mẫu Demo AR"
+  )
+  const [activeImageUrl, setActiveImageUrl] = useState<string>("")
+
+  // Camera & AR tracking state
+  const [cameraActive, setCameraActive] = useState<boolean>(false)
+  const [cameraError, setCameraError] = useState<string | null>(null)
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user")
+  const [poseStatus, setPoseStatus] = useState<
+    "idle" | "loading-model" | "ready" | "error"
+  >("idle")
+  const [poseLocked, setPoseLocked] = useState<boolean>(false)
+  const [portraitUrl, setPortraitUrl] = useState<string>("")
+
+  // Manual fine-tuning controls for exact fitting
+  const [userScale, setUserScale] = useState<number>(1)
+  const [offsetX, setOffsetX] = useState<number>(0)
+  const [offsetY, setOffsetY] = useState<number>(0)
+  const [rotationDeg, setRotationDeg] = useState<number>(0)
+  const [opacityPct, setOpacityPct] = useState<number>(95)
+  const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null)
+
+  const refreshWardrobeHistory = useCallback(async () => {
+    const items = await listCachedCutouts()
+    setWardrobeList(items)
+  }, [])
+
+  // Preload bg-removal WASM silently and load IndexedDB wardrobe when opened
+  useEffect(() => {
+    if (!isOpen) return
+    void preloadBackgroundRemoval()
+    void refreshWardrobeHistory()
+  }, [isOpen, refreshWardrobeHistory])
+
+  // Sync incoming product when modal opens or product changes
+  useEffect(() => {
+    if (!isOpen) return
+    if (product?.imageUrl) {
+      setActiveImageUrl(product.imageUrl)
+      setActiveProductTitle(product.productName || "Sản phẩm DealPing")
+      return
+    }
+    setActiveImageUrl("")
+    setActiveProductTitle(
+      product?.productName || "Áo Thun DealPing Demo (Dán link để thử món thật)"
+    )
+  }, [isOpen, product])
+
+  // Execute unified cutout pipeline: Proxy -> @imgly/background-removal -> IndexedDB
+  useEffect(() => {
+    if (!isOpen) return
+
+    let cancelled = false
+    let generatedObjectUrl: string | null = null
+
+    const runCutout = async () => {
+      if (!activeImageUrl) {
+        setCutoutUrl(DEFAULT_DEMO_GARMENT)
+        setCutoutStatus("Đang dùng áo mẫu Demo (dán link hoặc tải ảnh để thử món thật)")
+        setCutoutProgress(100)
+        setCutoutError(null)
+        setFromCache(false)
+        setIsCutting(false)
+        return
+      }
+
+      // Skip background removal for local SVG data URIs
+      if (activeImageUrl.startsWith("data:image/svg")) {
+        setCutoutUrl(activeImageUrl)
+        setCutoutProgress(100)
+        setIsCutting(false)
+        return
+      }
+
+      setIsCutting(true)
+      setCutoutError(null)
+      setCutoutProgress(10)
+      setCutoutStatus(STAGE_LABELS.fetching)
+
+      try {
+        const result = await cutProductImageWithCache(
+          activeImageUrl,
+          activeProductTitle,
+          (stage, pct) => {
+            if (cancelled) return
+            const baseLabel = STAGE_LABELS[stage] || "Đang xử lý ảnh AR..."
+            setCutoutStatus(
+              stage === "removing-bg" && typeof pct === "number"
+                ? `✂️ AI đang tách nền trực tiếp (${pct}%)...`
+                : baseLabel
+            )
+            if (typeof pct === "number") setCutoutProgress(pct)
+          }
+        )
+
+        if (cancelled) {
+          URL.revokeObjectURL(result.objectUrl)
+          return
+        }
+
+        generatedObjectUrl = result.objectUrl
+        setCutoutUrl(result.objectUrl)
+        setFromCache(result.fromCache)
+        setCutoutProgress(100)
+        void refreshWardrobeHistory()
+      } catch (err) {
+        if (cancelled) return
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Không thể tách nền sản phẩm này."
+        setCutoutError(message)
+        setCutoutUrl("")
+        setCutoutStatus("Lỗi tách nền ảnh")
+      } finally {
+        if (!cancelled) setIsCutting(false)
+      }
+    }
+
+    void runCutout()
+
+    return () => {
+      cancelled = true
+      if (generatedObjectUrl && generatedObjectUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(generatedObjectUrl)
+      }
+    }
+  }, [isOpen, activeImageUrl, activeProductTitle, refreshWardrobeHistory])
+
+  // Load cutout URL into offscreen Image for 60FPS canvas drawing
+  useEffect(() => {
+    if (!cutoutUrl) {
+      garmentImgRef.current = null
+      return
+    }
+    const img = new Image()
+    img.crossOrigin = "anonymous"
+    img.onload = () => {
+      garmentImgRef.current = img
+    }
+    img.src = cutoutUrl
+  }, [cutoutUrl])
+
+  // Load uploaded portrait image if present
+  useEffect(() => {
+    if (!portraitUrl) {
+      portraitImgRef.current = null
+      return
+    }
+    const img = new Image()
+    img.onload = () => {
+      portraitImgRef.current = img
+    }
+    img.src = portraitUrl
+  }, [portraitUrl])
+
+  const stopCameraAndLandmarker = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null
+    }
+    if (landmarkerRef.current && typeof landmarkerRef.current.close === "function") {
+      try {
+        landmarkerRef.current.close()
+      } catch {
+        // Ignore WASM teardown noise
+      }
+      landmarkerRef.current = null
+    }
+    setCameraActive(false)
+    setPoseLocked(false)
+    setPoseStatus("idle")
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen) {
+      stopCameraAndLandmarker()
+    }
+  }, [isOpen, stopCameraAndLandmarker])
+
+  useEffect(() => {
+    return () => stopCameraAndLandmarker()
+  }, [stopCameraAndLandmarker])
+
+  const initPoseLandmarker = useCallback(async () => {
+    setPoseStatus("loading-model")
+    try {
+      const { FilesetResolver, PoseLandmarker } = await import(
+        "@mediapipe/tasks-vision"
+      )
+      const vision = await FilesetResolver.forVisionTasks("/mediapipe-wasm")
+
+      try {
+        landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+            delegate: "GPU",
+          },
+          runningMode: "VIDEO",
+          numPoses: 1,
+        })
+      } catch {
+        landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath:
+              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+            delegate: "CPU",
+          },
+          runningMode: "VIDEO",
+          numPoses: 1,
+        })
+      }
+
+      setPoseStatus("ready")
+    } catch {
+      setPoseStatus("error")
+    }
+  }, [])
+
+  const startCamera = useCallback(
+    async (mode: "user" | "environment" = facingMode) => {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices?.getUserMedia
+      ) {
+        setCameraError(
+          "Trình duyệt không hỗ trợ Camera trực tiếp. Hãy tải ảnh chân dung lên để thử AR!"
+        )
+        return
+      }
+
+      stopCameraAndLandmarker()
+      setCameraError(null)
+      setPortraitUrl("")
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: mode,
+            width: { ideal: 720 },
+            height: { ideal: 960 },
+          },
+          audio: false,
+        })
+        streamRef.current = stream
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream
+          await videoRef.current.play()
+        }
+        setCameraActive(true)
+        void initPoseLandmarker()
+      } catch {
+        setCameraError(
+          "Không mở được Camera (chưa cấp quyền hoặc máy không có webcam). Bạn có thể tải ảnh chân dung bên dưới để ướm đồ ngay!"
+        )
+        setCameraActive(false)
+      }
+    },
+    [facingMode, initPoseLandmarker, stopCameraAndLandmarker]
+  )
+
+  // 60FPS render loop combining Camera / Portrait / Cosmic Stage + Pose-tracked Garment
+  useEffect(() => {
+    if (!isOpen) return
+
+    let active = true
+    let lastPoseTs = 0
+
+    const drawFrame = () => {
+      if (!active) return
+      const canvas = canvasRef.current
+      if (!canvas) {
+        rafRef.current = requestAnimationFrame(drawFrame)
+        return
+      }
+      const ctx = canvas.getContext("2d")
+      if (!ctx) {
+        rafRef.current = requestAnimationFrame(drawFrame)
+        return
+      }
+
+      const w = canvas.width
+      const h = canvas.height
+      ctx.clearRect(0, 0, w, h)
+
+      const video = videoRef.current
+      const isFrontCam = facingMode === "user"
+
+      if (cameraActive && video && video.readyState >= 2) {
+        ctx.save()
+        if (isFrontCam) {
+          ctx.translate(w, 0)
+          ctx.scale(-1, 1)
+        }
+        // Cover-fit video into canvas
+        const vw = video.videoWidth || w
+        const vh = video.videoHeight || h
+        const scale = Math.max(w / vw, h / vh)
+        const dw = vw * scale
+        const dh = vh * scale
+        ctx.drawImage(video, (w - dw) / 2, (h - dh) / 2, dw, dh)
+        ctx.restore()
+
+        // Detect body landmarks cleanly at ~20-30fps to save battery while rendering 60FPS
+        const now = performance.now()
+        if (landmarkerRef.current && now - lastPoseTs > 32) {
+          lastPoseTs = now
+          try {
+            const res = landmarkerRef.current.detectForVideo(video, now)
+            const lm = res?.landmarks?.[0]
+            if (lm && lm[11] && lm[12]) {
+              const lShoulder = lm[11]
+              const rShoulder = lm[12]
+              const lHip = lm[23]
+              const rHip = lm[24]
+
+              const mirrorX = (nx: number) => (isFrontCam ? 1 - nx : nx)
+              const lsx = mirrorX(lShoulder.x)
+              const lsy = lShoulder.y
+              const rsx = mirrorX(rShoulder.x)
+              const rsy = rShoulder.y
+
+              const shoulderMidX = (lsx + rsx) / 2
+              const shoulderMidY = (lsy + rsy) / 2
+              const dx = lsx - rsx
+              const dy = lsy - rsy
+              const shoulderSpan = Math.hypot(dx, dy)
+
+              let torsoH = shoulderSpan * 1.45
+              if (lHip && rHip && (lHip.visibility ?? 1) > 0.35) {
+                const hipMidY = (lHip.y + rHip.y) / 2
+                torsoH = Math.max(shoulderSpan * 1.1, (hipMidY - shoulderMidY) * 1.18)
+              }
+
+              // Normalize orientation across swapped left/right mirror coordinates
+              let angle = Math.atan2(lsy - rsy, lsx - rsx)
+              if (Math.abs(angle) > Math.PI / 2) {
+                angle = angle > 0 ? angle - Math.PI : angle + Math.PI
+              }
+
+              const targetW = Math.min(0.95, Math.max(0.24, shoulderSpan * 1.85))
+              const targetH = Math.min(0.95, Math.max(0.28, torsoH))
+              const targetCx = shoulderMidX
+              const targetCy = shoulderMidY + targetH * 0.36
+
+              const prev = poseStateRef.current
+              poseStateRef.current = {
+                hasPose: true,
+                cx: prev.hasPose ? lerp(prev.cx, targetCx, 0.28) : targetCx,
+                cy: prev.hasPose ? lerp(prev.cy, targetCy, 0.28) : targetCy,
+                width: prev.hasPose ? lerp(prev.width, targetW, 0.25) : targetW,
+                height: prev.hasPose
+                  ? lerp(prev.height, targetH, 0.25)
+                  : targetH,
+                angle: prev.hasPose ? lerp(prev.angle, angle, 0.25) : angle,
+              }
+              setPoseLocked(true)
+            } else {
+              poseStateRef.current.hasPose = false
+              setPoseLocked(false)
+            }
+          } catch {
+            // Keep smooth previous frame if detector hiccups
+          }
+        }
+      } else if (portraitImgRef.current) {
+        const pImg = portraitImgRef.current
+        const scale = Math.max(w / pImg.width, h / pImg.height)
+        const dw = pImg.width * scale
+        const dh = pImg.height * scale
+        ctx.drawImage(pImg, (w - dw) / 2, (h - dh) / 2, dw, dh)
+      } else {
+        // Futuristic cosmic studio mannequin backdrop when neither camera nor portrait is active
+        const grad = ctx.createLinearGradient(0, 0, w, h)
+        grad.addColorStop(0, "#050914")
+        grad.addColorStop(0.5, "#0b132b")
+        grad.addColorStop(1, "#120c2c")
+        ctx.fillStyle = grad
+        ctx.fillRect(0, 0, w, h)
+
+        // Subtle holographic grid + torso guide silhouette
+        ctx.strokeStyle = "rgba(34, 211, 238, 0.14)"
+        ctx.lineWidth = 1
+        for (let gx = 40; gx < w; gx += 40) {
+          ctx.beginPath()
+          ctx.moveTo(gx, 0)
+          ctx.lineTo(gx, h)
+          ctx.stroke()
+        }
+        for (let gy = 40; gy < h; gy += 40) {
+          ctx.beginPath()
+          ctx.moveTo(0, gy)
+          ctx.lineTo(w, gy)
+          ctx.stroke()
+        }
+
+        // Subtle mannequin bust silhouette
+        ctx.fillStyle = "rgba(148, 163, 184, 0.12)"
+        ctx.beginPath()
+        ctx.arc(w / 2, h * 0.2, 34, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.beginPath()
+        ctx.moveTo(w * 0.28, h * 0.31)
+        ctx.quadraticCurveTo(w * 0.5, h * 0.26, w * 0.72, h * 0.31)
+        ctx.lineTo(w * 0.67, h * 0.85)
+        ctx.lineTo(w * 0.33, h * 0.85)
+        ctx.closePath()
+        ctx.fill()
+      }
+
+      // Draw transparent garment PNG over detected torso or manual studio coordinates
+      const gImg = garmentImgRef.current
+      if (gImg && gImg.width > 0 && gImg.height > 0) {
+        const pose = poseStateRef.current
+        const baseCx = (pose.hasPose && cameraActive ? pose.cx : 0.5) * w
+        const baseCy = (pose.hasPose && cameraActive ? pose.cy : 0.48) * h
+        const baseW = (pose.hasPose && cameraActive ? pose.width : 0.54) * w
+
+        const aspect = gImg.height / gImg.width
+        const drawW = baseW * userScale
+        const drawH = drawW * aspect
+        const drawX = baseCx + offsetX * (w * 0.4)
+        const drawY = baseCy + offsetY * (h * 0.4)
+        const angleRad =
+          (pose.hasPose && cameraActive ? pose.angle : 0) +
+          (rotationDeg * Math.PI) / 180
+
+        ctx.save()
+        ctx.globalAlpha = Math.max(0.2, Math.min(1, opacityPct / 100))
+        ctx.translate(drawX, drawY)
+        ctx.rotate(angleRad)
+        ctx.shadowColor = "rgba(0, 0, 0, 0.45)"
+        ctx.shadowBlur = 18
+        ctx.drawImage(gImg, -drawW / 2, -drawH / 2, drawW, drawH)
+        ctx.restore()
+      }
+
+      rafRef.current = requestAnimationFrame(drawFrame)
+    }
+
+    rafRef.current = requestAnimationFrame(drawFrame)
+    return () => {
+      active = false
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+    }
+  }, [
+    isOpen,
+    cameraActive,
+    facingMode,
+    userScale,
+    offsetX,
+    offsetY,
+    rotationDeg,
+    opacityPct,
+  ])
+
+  const handleCaptureSnapshot = () => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const dataUrl = canvas.toDataURL("image/png")
+    const link = document.createElement("a")
+    link.href = dataUrl
+    link.download = `dealping-ar-tryon-${Date.now()}.png`
+    link.click()
+    setSnapshotNotice("Đã lưu ảnh mặc thử PNG về máy!")
+    window.setTimeout(() => setSnapshotNotice(null), 2600)
+  }
+
+  const handleResetAdjustments = () => {
+    setUserScale(1)
+    setOffsetX(0)
+    setOffsetY(0)
+    setRotationDeg(0)
+    setOpacityPct(95)
+  }
+
+  const handlePortraitUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    stopCameraAndLandmarker()
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setPortraitUrl(reader.result)
+        setCameraError(null)
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  const handleGarmentUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setActiveImageUrl(reader.result)
+        setActiveProductTitle(file.name.replace(/\.[^.]+$/, "") || "Đồ tự tải lên")
+      }
+    }
+    reader.readAsDataURL(file)
+  }
+
+  if (!isOpen) return null
+
+  return (
+    <div
+      data-dark-surface="true"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-2.5 sm:p-4 bg-black/85 backdrop-blur-xl animate-fade-in"
+    >
+      <div className="relative w-full max-w-4xl max-h-[94dvh] bg-[#070b17]/95 border border-cyan-400/35 rounded-3xl shadow-[0_25px_70px_rgba(6,182,212,0.28)] overflow-hidden flex flex-col">
+        {/* Header */}
+        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3 shrink-0 bg-gradient-to-r from-cyan-500/10 via-transparent to-violet-500/10">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
+                3D AR TRY-ON • SLOT 0{slotNum}
+              </span>
+              {fromCache && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30">
+                  IndexedDB Instant
+                </span>
+              )}
+            </div>
+            <h2 className="text-sm sm:text-base font-extrabold text-white truncate mt-1">
+              {activeProductTitle}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng Tủ Đồ AR"
+            className="w-8 h-8 rounded-full bg-white/5 hover:bg-white/15 border border-white/15 flex items-center justify-center text-slate-300 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Main Split Workspace */}
+        <div className="flex-1 overflow-y-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* LEFT: Live AR Camera / Studio Canvas */}
+          <div className="lg:col-span-7 flex flex-col items-center">
+            <div className="relative w-full aspect-[3/4] max-h-[54dvh] lg:max-h-[60dvh] rounded-2xl overflow-hidden border border-cyan-400/30 bg-[#040711] flex items-center justify-center shadow-inner">
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className="hidden"
+              />
+              <canvas
+                ref={canvasRef}
+                width={540}
+                height={720}
+                className="w-full h-full object-cover"
+              />
+
+              {/* Live Tracking Status Badge */}
+              <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-bold backdrop-blur-md border ${
+                    cameraActive
+                      ? poseLocked
+                        ? "bg-emerald-500/25 border-emerald-400/50 text-emerald-200"
+                        : "bg-amber-500/25 border-amber-400/40 text-amber-200"
+                      : "bg-slate-900/75 border-white/15 text-slate-300"
+                  }`}
+                >
+                  {cameraActive
+                    ? poseStatus === "loading-model"
+                      ? "⏳ Đang nạp AI Khóa Vai 3D..."
+                      : poseLocked
+                        ? "🟢 Đã khóa khung vai 3D"
+                        : "📷 Đưa nửa thân trên vào khung"
+                    : portraitUrl
+                      ? "🖼️ Chế độ Ảnh Chân Dung"
+                      : "✨ Studio 3D (Bật Camera hoặc Tải ảnh)"}
+                </span>
+
+                {cameraActive && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMode =
+                        facingMode === "user" ? "environment" : "user"
+                      setFacingMode(nextMode)
+                      void startCamera(nextMode)
+                    }}
+                    className="pointer-events-auto px-2.5 py-1 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/20 text-[10px] font-bold text-white flex items-center gap-1 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" /> Đổi Cam
+                  </button>
+                )}
+              </div>
+
+              {/* Cutout Loading Overlay */}
+              {isCutting && (
+                <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
+                  <Sparkles className="w-7 h-7 text-cyan-300 animate-spin mb-2" />
+                  <p className="text-xs font-bold text-white">{cutoutStatus}</p>
+                  <div className="w-48 h-1.5 rounded-full bg-white/10 mt-2.5 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
+                      style={{ width: `${cutoutProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {snapshotNotice && (
+                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1.5 rounded-full bg-emerald-500/90 text-slate-950 text-xs font-extrabold shadow-lg">
+                  {snapshotNotice}
+                </div>
+              )}
+            </div>
+
+            {cameraError && (
+              <p className="mt-2 text-[11px] text-amber-300 text-center px-2">
+                {cameraError}
+              </p>
+            )}
+
+            {/* Quick Stage Action Bar */}
+            <div className="mt-2.5 w-full grid grid-cols-3 gap-2">
+              {!cameraActive ? (
+                <button
+                  type="button"
+                  onClick={() => void startCamera(facingMode)}
+                  className="py-2 px-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 text-slate-950 font-extrabold text-[11px] flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Bật Camera AR</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={stopCameraAndLandmarker}
+                  className="py-2 px-2.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Tắt Camera</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => portraitFileInputRef.current?.click()}
+                className="py-2 px-2.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-100 font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+              >
+                <ImagePlus className="w-3.5 h-3.5 text-cyan-300" />
+                <span>Tải Ảnh Người</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCaptureSnapshot}
+                className="py-2 px-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Chụp Lưu PNG</span>
+              </button>
+            </div>
+
+            <input
+              ref={portraitFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handlePortraitUpload}
+              className="hidden"
+            />
+          </div>
+
+          {/* RIGHT: Cutout Status, Fitting Sliders, Cache Strip & Buy CTA */}
+          <div className="lg:col-span-5 flex flex-col justify-between gap-3">
+            <div className="space-y-3">
+              {/* Garment Cutout Preview Box */}
+              <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="text-[11px] font-bold text-cyan-300">
+                    Món đồ đang tách nền & mặc thử
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => garmentFileInputRef.current?.click()}
+                    className="px-2 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-[10px] font-bold text-violet-200 flex items-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3" /> Đổi ảnh đồ
+                  </button>
+                  <input
+                    ref={garmentFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleGarmentUpload}
+                    className="hidden"
+                  />
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="w-16 h-16 rounded-xl bg-[radial-gradient(circle,rgba(34,211,238,0.18),rgba(15,23,42,0.95))] border border-white/15 flex items-center justify-center overflow-hidden shrink-0">
+                    {cutoutUrl ? (
+                      <img
+                        src={cutoutUrl}
+                        alt={activeProductTitle}
+                        className="w-14 h-14 object-contain"
+                      />
+                    ) : (
+                      <Sparkles className="w-5 h-5 text-cyan-300/60" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[11px] font-semibold text-white truncate">
+                      {cutoutStatus}
+                    </p>
+                    {product?.price && product.price > 0 && (
+                      <p className="text-xs font-extrabold text-emerald-400 mt-0.5">
+                        {pricingService.formatVND(product.price)}
+                      </p>
+                    )}
+                    {cutoutError && (
+                      <p className="text-[10px] text-rose-300 mt-1 leading-snug">
+                        {cutoutError}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Manual Fit Adjustment Controls */}
+              <div className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-200">
+                    Tinh chỉnh form áo 3D
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetAdjustments}
+                    className="text-[10px] text-cyan-300 hover:text-cyan-200 font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Mặc định
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[10px] text-slate-300">
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span>Kích cỡ</span>
+                      <span className="text-cyan-300 font-bold">
+                        {Math.round(userScale * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={1.8}
+                      step={0.02}
+                      value={userScale}
+                      onChange={(e) => setUserScale(Number(e.target.value))}
+                      className="w-full accent-cyan-400 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span>Độ đậm</span>
+                      <span className="text-cyan-300 font-bold">
+                        {opacityPct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={45}
+                      max={100}
+                      step={1}
+                      value={opacityPct}
+                      onChange={(e) => setOpacityPct(Number(e.target.value))}
+                      className="w-full accent-cyan-400 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span>Lệch ngang</span>
+                      <span className="text-cyan-300 font-bold">
+                        {Math.round(offsetX * 100)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-0.6}
+                      max={0.6}
+                      step={0.02}
+                      value={offsetX}
+                      onChange={(e) => setOffsetX(Number(e.target.value))}
+                      className="w-full accent-violet-400 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <div className="flex justify-between">
+                      <span>Lên / Xuống</span>
+                      <span className="text-cyan-300 font-bold">
+                        {Math.round(offsetY * 100)}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={-0.6}
+                      max={0.6}
+                      step={0.02}
+                      value={offsetY}
+                      onChange={(e) => setOffsetY(Number(e.target.value))}
+                      className="w-full accent-violet-400 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* IndexedDB Cached Wardrobe Strip */}
+              {wardrobeList.length > 0 && (
+                <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
+                  <span className="text-[11px] font-bold text-slate-200 block mb-2">
+                    Tủ Đồ Đã Tách Nền (IndexedDB Cache)
+                  </span>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {wardrobeList.slice(0, 8).map((item) => {
+                      const isSelected = item.imageUrl === activeImageUrl
+                      return (
+                        <button
+                          key={item.cacheKey}
+                          type="button"
+                          onClick={() => {
+                            setActiveImageUrl(item.imageUrl)
+                            setActiveProductTitle(item.productName)
+                          }}
+                          title={item.productName}
+                          className={`px-2.5 py-1.5 rounded-xl border text-[10px] font-semibold shrink-0 max-w-[140px] truncate transition cursor-pointer ${
+                            isSelected
+                              ? "bg-cyan-400/20 border-cyan-400 text-cyan-200"
+                              : "bg-slate-900/80 border-white/10 text-slate-300 hover:border-white/30"
+                          }`}
+                        >
+                          {item.productName}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer Buy Now CTA */}
+            {product?.buyUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (product.buyUrl) {
+                    window.open(product.buyUrl, "_blank", "noopener,noreferrer")
+                  }
+                }}
+                className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 font-black text-xs shadow-lg flex items-center justify-center gap-2 active:scale-95 transition cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>Ưng Form Rồi? Mở Sàn Mua Hoàn Tiền Ngay</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

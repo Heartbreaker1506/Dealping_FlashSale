@@ -8,7 +8,7 @@ import {
   ResponsiveContainer,
 } from "recharts"
 import { SlotItemState } from "../../hooks/useTrackingSlots"
-import { pricingService } from "../../services"
+import { handleImageErrorWithProxy, pricingService } from "../../services"
 import { SlotAnalytics } from "../views/v7SpatialHelpers"
 
 interface SlotControlModalProps {
@@ -22,6 +22,7 @@ interface SlotControlModalProps {
   onActivateTracking: () => void
   onOpenStore: () => void
   onChangeProduct: () => void
+  onOpenAR?: () => void
 }
 
 /**
@@ -41,6 +42,7 @@ export function SlotControlModal({
   onActivateTracking,
   onOpenStore,
   onChangeProduct,
+  onOpenAR,
 }: SlotControlModalProps) {
   if (!isOpen) return null
 
@@ -122,6 +124,9 @@ export function SlotControlModal({
                   src={slot.imageUrl}
                   alt={analytics.name}
                   className="w-full h-full object-cover"
+                  onError={(e) =>
+                    handleImageErrorWithProxy(e.currentTarget, slot.imageUrl)
+                  }
                 />
               ) : (
                 <span className="text-2xl">🛍️</span>
@@ -402,21 +407,30 @@ export function SlotControlModal({
                 : "🔔 Bật Canh Giá 24/7"}
           </button>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className={`grid gap-2 ${onOpenAR ? "grid-cols-3" : "grid-cols-2"}`}>
             <button
               type="button"
               disabled={!buyUrl}
               onClick={onOpenStore}
               className="py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-300 font-bold text-xs active:scale-95 transition cursor-pointer disabled:opacity-40"
             >
-              🛒 Mở Sàn Mua Ngay
+              🛒 Mua Ngay
             </button>
+            {onOpenAR && (
+              <button
+                type="button"
+                onClick={onOpenAR}
+                className="py-2 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-200 font-bold text-xs active:scale-95 transition cursor-pointer"
+              >
+                🧥 Thử AR
+              </button>
+            )}
             <button
               type="button"
               onClick={onChangeProduct}
               className="py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 font-bold text-xs active:scale-95 transition cursor-pointer"
             >
-              🔄 Đổi Món Khác
+              🔄 Đổi Món
             </button>
           </div>
         </div>

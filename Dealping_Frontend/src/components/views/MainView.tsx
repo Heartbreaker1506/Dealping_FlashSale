@@ -1,8 +1,14 @@
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useEffect, useMemo, useRef, useState } from "react"
 import { BubbleData, SpotlightStep, View } from "../../types"
 import { UnlockModal, BumpSheet, SlotControlModal } from "../modals"
-import { SlotItemState } from "../../hooks/useTrackingSlots"
-import { pricingService, urlParserService } from "../../services"
+import { ARTryOnProduct } from "../modals/ARTryOnModal"
+import { InspectPrefillHint, SlotItemState } from "../../hooks/useTrackingSlots"
+import {
+  handleImageErrorWithProxy,
+  preloadBackgroundRemoval,
+  pricingService,
+  urlParserService,
+} from "../../services"
 import { BePingVisor, useBePingVoice } from "../mascot"
 import { FramelessSlotWheel } from "../slots"
 import {
@@ -29,7 +35,8 @@ interface MainViewProps {
   onInputChange: (slotNum: number, v: string) => void
   onInspectPrice?: (
     slotNum: number,
-    overrideUrl?: string
+    overrideUrl?: string,
+    prefillProduct?: InspectPrefillHint
   ) => Promise<SlotItemState | null>
   onTargetPriceChange: (slotNum: number, v: string) => void
   onUpdateTargetPriceInDb?: (
@@ -57,6 +64,13 @@ interface MainViewProps {
   onToggleTheme?: () => void
   onRestartTutorial?: () => void
   onOpenAIChat?: () => void
+  onOpenARModal?: (product: ARTryOnProduct | null, slotNum?: number) => void
+  externalInspectRequest?: {
+    slotNum: number
+    url: string
+    prefill?: InspectPrefillHint
+    nonce: number
+  } | null
 }
 
 type FeaturePillar = "history" | "cashback" | "wardrobe"
@@ -78,6 +92,9 @@ export function MainView({
   onCloseUnlockModal,
   showBumpSheet,
   onCloseBumpSheet,
+  onOpenAIChat,
+  onOpenARModal,
+  externalInspectRequest,
 }: MainViewProps) {
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
@@ -85,14 +102,14 @@ export function MainView({
 
   const [selectedSlotIdx, setSelectedSlotIdx] = useState(0)
   const [isWheelOpen, setIsWheelOpen] = useState(false)
-  const [wardrobeNotice, setWardrobeNotice] = useState(false)
   const [controlModalSlot, setControlModalSlot] = useState<number | null>(null)
+  const handledInspectNonceRef = useRef<number>(0)
 
   const {
     isSpeaking,
     promptText,
     subHint,
-    wordPulseBoostRef,
+    audioBarsRef,
     speakWithLipSync,
     setPromptDisplay,
     triggerWelcomeSpeech,
@@ -106,6 +123,31 @@ export function MainView({
     mq.addEventListener("change", onChange)
     return () => mq.removeEventListener("change", onChange)
   }, [])
+
+  // Silently preload background removal model in idle time to make 3D AR instant
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void preloadBackgroundRemoval()
+    }, 2500)
+    return () => window.clearTimeout(timer)
+  }, [])
+
+  useEffect(() => {
+    if (!externalInspectRequest) return
+    if (externalInspectRequest.nonce <= handledInspectNonceRef.current) return
+    handledInspectNonceRef.current = externalInspectRequest.nonce
+
+    const targetNum =
+      externalInspectRequest.slotNum >= 1 && externalInspectRequest.slotNum <= 3
+        ? externalInspectRequest.slotNum
+        : 1
+    setSelectedSlotIdx(targetNum - 1)
+    void handleSoiGia(
+      targetNum,
+      externalInspectRequest.url,
+      externalInspectRequest.prefill
+    )
+  }, [externalInspectRequest])
 
   const drumSlots = useMemo(
     () => buildDrumSlotOptions(slot1, slot2, slot3),
@@ -174,8 +216,12 @@ export function MainView({
     }
   }
 
-  const handleSoiGia = async () => {
-    if (selectedSlotOption.slotNum > 3) {
+  const handleSoiGia = async (
+    explicitSlotNum?: number,
+    explicitUrl?: string,
+    prefillProduct?: InspectPrefillHint
+  ) => {
+    if (!explicitSlotNum && selectedSlotOption.slotNum > 3) {
       setSelectedSlotIdx(0)
       setIsWheelOpen(false)
       speakWithLipSync(
@@ -185,7 +231,8 @@ export function MainView({
       return
     }
 
-    const rawInput = activeSlotState.input.trim()
+    const targetSlotNum = explicitSlotNum ?? mappedRealSlotNum
+    const rawInput = (explicitUrl ?? getSlotByNum(targetSlotNum).input).trim()
     setIsWheelOpen(false)
 
     if (!rawInput) {
@@ -201,18 +248,22 @@ export function MainView({
       return
     }
 
+    if (explicitUrl) {
+      onInputChange(targetSlotNum, explicitUrl)
+    }
+
     // Step 1: Call Backend API (/preview + /deals/history) and attach to exact Slot
     const inspected = onInspectPrice
-      ? await onInspectPrice(mappedRealSlotNum, rawInput)
-      : activeSlotState
+      ? await onInspectPrice(targetSlotNum, rawInput, prefillProduct)
+      : getSlotByNum(targetSlotNum)
 
-    const resolvedSlot = inspected || activeSlotState
-    const freshAnalytics = computeSlotAnalytics(resolvedSlot, mappedRealSlotNum)
+    const resolvedSlot = inspected || getSlotByNum(targetSlotNum)
+    const freshAnalytics = computeSlotAnalytics(resolvedSlot, targetSlotNum)
     const advice = getBePingPriceAdvice(freshAnalytics)
 
-    // Step 2 & 3: Trigger Bé Ping voice & lip-sync with exact 90d advice + pop up control modal
+    // Step 2 & 3: Trigger Bé Ping voice & waveform + pop up control modal
     speakWithLipSync(advice.speechText, advice.displayPrompt, advice.subHint)
-    setControlModalSlot(mappedRealSlotNum)
+    setControlModalSlot(targetSlotNum)
   }
 
   const handleActivateFeature = (feat: FeaturePillar) => {
@@ -246,11 +297,25 @@ export function MainView({
     }
 
     if (feat === "wardrobe") {
-      setWardrobeNotice(true)
       speakWithLipSync(
-        "Tính năng Mặc thử 3D AI sắp ra mắt!",
-        "Tính năng Mặc thử 3D AI — Sắp ra mắt",
-        "Đang hoàn thiện cho phiên bản tiếp theo"
+        analytics.hasProduct
+          ? `Đang mở Tủ Đồ 3D AR để tách nền và ướm thử ${analytics.name} nhé!`
+          : "Đang mở Tủ Đồ 3D AR! Bạn có thể bật camera, tải ảnh hoặc thử ngay mẫu đồ!",
+        analytics.hasProduct
+          ? `Đang mở 3D AR cho ${analytics.name}`
+          : "Tủ Đồ 3D AR — Tách nền & ướm thử tức thì",
+        "Proxy CORS + AI Tách Nền + Camera Khóa Vai"
+      )
+      onOpenARModal?.(
+        analytics.hasProduct
+          ? {
+              productName: analytics.name,
+              imageUrl: activeSlotState.imageUrl ?? undefined,
+              price: analytics.currentPrice,
+              buyUrl: analytics.buyUrl,
+            }
+          : null,
+        mappedRealSlotNum
       )
     }
   }
@@ -299,17 +364,27 @@ export function MainView({
           >
             <BePingVisor
               isSpeaking={isSpeaking}
-              wordPulseBoostRef={wordPulseBoostRef}
+              audioBarsRef={audioBarsRef}
               onTap={triggerWelcomeSpeech}
               size="mobile"
             />
 
-            <p className="mt-5 text-sm font-semibold text-white text-center tracking-tight px-3 transition-all">
+            <p className="mt-4 text-sm font-semibold text-white text-center tracking-tight px-3 transition-all">
               {promptText}
             </p>
             <span className="text-[11px] text-cyan-300/80 mt-1 font-medium text-center px-3">
               {subHint}
             </span>
+
+            {onOpenAIChat && (
+              <button
+                type="button"
+                onClick={onOpenAIChat}
+                className="mt-2.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-cyan-500/20 to-violet-500/25 hover:from-cyan-500/30 hover:to-violet-500/35 border border-cyan-400/40 text-[11px] font-bold text-cyan-200 shadow-md active:scale-95 transition cursor-pointer"
+              >
+                💬 Hỏi Bé Ping AI • Lọc shop 4.9–5.0⭐
+              </button>
+            )}
 
             {/* Concise Active Slot Product Pill Card */}
             {analytics.hasProduct && (
@@ -346,6 +421,12 @@ export function MainView({
                       src={activeSlotState.imageUrl}
                       alt={analytics.name}
                       className="w-10 h-10 rounded-lg object-cover bg-slate-800 shrink-0"
+                      onError={(e) =>
+                        handleImageErrorWithProxy(
+                          e.currentTarget,
+                          activeSlotState.imageUrl
+                        )
+                      }
                     />
                   ) : (
                     <div className="w-10 h-10 rounded-lg bg-slate-800 flex items-center justify-center text-base shrink-0">
@@ -368,19 +449,6 @@ export function MainView({
                     </p>
                   </div>
                 </div>
-              </div>
-            )}
-
-            {wardrobeNotice && !isWheelOpen && (
-              <div className="mt-2.5 w-full px-3 py-2 rounded-xl bg-violet-500/15 border border-violet-400/35 flex items-center justify-between text-[11px] text-violet-200">
-                <span>Tính năng Mặc thử 3D AI — Sắp ra mắt</span>
-                <button
-                  type="button"
-                  onClick={() => setWardrobeNotice(false)}
-                  className="text-violet-300 font-bold px-1.5 cursor-pointer"
-                >
-                  ✕
-                </button>
               </div>
             )}
           </div>
@@ -652,11 +720,11 @@ export function MainView({
                   </svg>
                 </div>
                 <div className="text-left min-w-0 flex-1">
-                  <h4 className="text-xs font-bold text-white">Tủ Đồ 3D AI</h4>
+                  <h4 className="text-xs font-bold text-white">Tủ Đồ 3D AR</h4>
                   <p className="text-[10px] text-violet-300 font-semibold truncate">
-                    {wardrobeNotice
-                      ? "Tính năng Mặc thử 3D AI — Sắp ra mắt"
-                      : "Mặc thử 3D AI — Sắp ra mắt"}
+                    {analytics.hasProduct
+                      ? "Tách nền PNG & ướm thử ngay →"
+                      : "Mặc thử 3D AI qua Camera →"}
                   </p>
                 </div>
               </div>
@@ -668,17 +736,27 @@ export function MainView({
               >
                 <BePingVisor
                   isSpeaking={isSpeaking}
-                  wordPulseBoostRef={wordPulseBoostRef}
+                  audioBarsRef={audioBarsRef}
                   onTap={triggerWelcomeSpeech}
                   size="desktop"
                 />
 
-                <h3 className="mt-4 text-base font-bold text-white tracking-tight bg-[#060911]/90 px-4 py-1.5 rounded-full border border-white/10 backdrop-blur-md shadow-lg max-w-xl truncate">
+                <h3 className="mt-3 text-base font-bold text-white tracking-tight bg-[#060911]/90 px-4 py-1.5 rounded-full border border-white/10 backdrop-blur-md shadow-lg max-w-xl truncate">
                   {promptText}
                 </h3>
-                <span className="text-[11px] text-slate-400 mt-1 max-w-md truncate">
+                <span className="text-[11px] text-slate-300 mt-1 max-w-md truncate">
                   {subHint}
                 </span>
+
+                {onOpenAIChat && (
+                  <button
+                    type="button"
+                    onClick={onOpenAIChat}
+                    className="mt-2.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-cyan-500/20 to-violet-500/25 hover:from-cyan-500/30 hover:to-violet-500/35 border border-cyan-400/45 text-xs font-bold text-cyan-200 shadow-lg active:scale-95 transition cursor-pointer"
+                  >
+                    💬 Hỏi Bé Ping AI • Lọc shop 4.9–5.0⭐
+                  </button>
+                )}
               </div>
             </div>
 
@@ -799,6 +877,21 @@ export function MainView({
           const targetSlotNum = controlModalSlot ?? mappedRealSlotNum
           onRemove(targetSlotNum)
           setControlModalSlot(null)
+        }}
+        onOpenAR={() => {
+          const targetSlotNum = controlModalSlot ?? mappedRealSlotNum
+          setControlModalSlot(null)
+          onOpenARModal?.(
+            modalAnalytics.hasProduct
+              ? {
+                  productName: modalAnalytics.name,
+                  imageUrl: modalSlotState.imageUrl ?? undefined,
+                  price: modalAnalytics.currentPrice,
+                  buyUrl: modalAnalytics.buyUrl,
+                }
+              : null,
+            targetSlotNum
+          )
         }}
       />
 

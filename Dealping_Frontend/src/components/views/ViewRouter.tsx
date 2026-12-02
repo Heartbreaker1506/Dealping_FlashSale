@@ -9,6 +9,8 @@ import {
   ReviewItem,
 } from "../../types"
 import { TrackedProductOption } from "../../hooks/useFeedback"
+import { InspectPrefillHint } from "../../hooks/useTrackingSlots"
+import { ARTryOnProduct } from "../modals/ARTryOnModal"
 import { OnboardingView } from "./OnboardingView"
 import { WelcomeView } from "./WelcomeView"
 import { WishlistView } from "./WishlistView"
@@ -66,7 +68,11 @@ interface ViewRouterProps {
   slot3Unlocked: boolean
   activeCount: number
   onInputChange: (slotNum: number, value: string) => void
-  onInspectPrice?: (slotNum: number, overrideUrl?: string) => Promise<SlotItemState | null>
+  onInspectPrice?: (
+    slotNum: number,
+    overrideUrl?: string,
+    prefillProduct?: InspectPrefillHint
+  ) => Promise<SlotItemState | null>
   onTargetPriceChange: (slotNum: number, value: string) => void
   onUpdateTargetPriceInDb?: (newPrice: number, explicitSlotNum?: number) => Promise<void>
   onVariantSelect: (slotNum: number, variant: string, price?: number) => void
@@ -102,6 +108,13 @@ interface ViewRouterProps {
   onOpenFeedback: () => void
   onBlockedFeedbackClick: () => void
   onOpenAIChat?: () => void
+  onOpenARModal?: (product: ARTryOnProduct | null, slotNum?: number) => void
+  externalInspectRequest?: {
+    slotNum: number
+    url: string
+    prefill?: InspectPrefillHint
+    nonce: number
+  } | null
 }
 
 export function ViewRouter({
@@ -169,6 +182,8 @@ export function ViewRouter({
   onOpenFeedback,
   onBlockedFeedbackClick,
   onOpenAIChat,
+  onOpenARModal,
+  externalInspectRequest,
 }: ViewRouterProps) {
   switch (view) {
     case "onboarding":
@@ -269,6 +284,8 @@ export function ViewRouter({
           onToggleTheme={onToggleTheme}
           onRestartTutorial={onRestartTutorial}
           onOpenAIChat={onOpenAIChat}
+          onOpenARModal={onOpenARModal}
+          externalInspectRequest={externalInspectRequest}
         />
       )
 
