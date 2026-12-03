@@ -4,6 +4,8 @@ const {
   isShortLink,
   extractIdsFromLongUrl,
   extractProductNameFromUrl,
+  extractShopeeUrlHints,
+  parseProductLink,
 } = require("../src/services/linkParser.service");
 
 test("isShortLink nhận diện đúng link rút gọn vn.shp.ee, tiktok và lazada", () => {
@@ -47,5 +49,30 @@ test("extractProductNameFromUrl bóc tách đúng tên sản phẩm từ URL Sho
 
   const tiktokUrl = "https://www.tiktok.com/view/item/123456789";
   assert.strictEqual(extractProductNameFromUrl(tiktokUrl), "Sản phẩm TikTok Shop");
+});
+
+test("extractShopeeUrlHints và parseProductLink bóc đúng image_ids và vModelId từ URL Shopee", async () => {
+  const url =
+    "https://shopee.vn/Ao-Thun-Nam-i.218394012.26182930412?image_ids=vn-11134207-7ras8-md1ko4wd5qosc4,vn-11134207-second123&vModelId=99887766";
+  const hints = extractShopeeUrlHints(url);
+  assert.deepStrictEqual(hints.urlImageIds, [
+    "vn-11134207-7ras8-md1ko4wd5qosc4",
+    "vn-11134207-second123",
+  ]);
+  assert.deepStrictEqual(hints.urlImageUrls, [
+    "https://down-vn.img.susercontent.com/file/vn-11134207-7ras8-md1ko4wd5qosc4",
+    "https://down-vn.img.susercontent.com/file/vn-11134207-second123",
+  ]);
+  assert.strictEqual(hints.vModelId, "99887766");
+
+  const parsed = await parseProductLink(url);
+  assert.strictEqual(parsed.platform, "SHOPEE");
+  assert.strictEqual(parsed.itemId, "26182930412");
+  assert.strictEqual(parsed.shopId, "218394012");
+  assert.strictEqual(
+    parsed.urlImageUrls[0],
+    "https://down-vn.img.susercontent.com/file/vn-11134207-7ras8-md1ko4wd5qosc4"
+  );
+  assert.strictEqual(parsed.vModelId, "99887766");
 });
 

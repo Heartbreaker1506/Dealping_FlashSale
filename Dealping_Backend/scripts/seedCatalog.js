@@ -1,17 +1,60 @@
 #!/usr/bin/env node
 /**
- * Bộ Import Catalog & Data Mẫu cho AI Bé Ping (seedCatalog.js)
+ * Bộ Import Catalog & Data Thời Trang 4.9 - 5.0⭐ cho AI Bé Ping (seedCatalog.js)
  * Hỗ trợ nhận đầu vào từ:
- *   1. File JSON: node scripts/seedCatalog.js ./phuc_catalog.json
- *   2. File CSV/TSV (xuất từ Excel/Google Sheet): node scripts/seedCatalog.js ./phuc_catalog.csv
- *   3. Link Google Sheet CSV: node scripts/seedCatalog.js "https://docs.google.com/spreadsheets/d/.../export?format=csv"
- *   4. Mặc định (không truyền tham số): nạp sẵn 18 sản phẩm mẫu 4.9 - 5.0 sao từ src/data/sampleCatalog.json
+ *   1. File Excel (.xlsx / .xls): node scripts/seedCatalog.js ./phuc_thoi_trang_100sp.xlsx --replace
+ *   2. File JSON: node scripts/seedCatalog.js ./phuc_catalog.json --replace
+ *   3. File CSV/TSV: node scripts/seedCatalog.js ./phuc_catalog.csv --replace
+ *   4. Link Google Sheet: node scripts/seedCatalog.js "https://docs.google.com/spreadsheets/d/.../export?format=csv" --replace
+ *   5. Mặc định (không truyền tham số): nạp catalog sạch từ src/data/sampleCatalog.json & đồng bộ PostgreSQL
  */
 
 const fs = require("fs");
 const path = require("path");
+let XLSX = null;
+try {
+  XLSX = require("xlsx");
+} catch (_) {
+  XLSX = null;
+}
 
 const SAMPLE_CATALOG_PATH = path.resolve(__dirname, "../src/data/sampleCatalog.json");
+
+const NON_FASHION_BLOCK_TERMS = [
+  "cong tac",
+  "o cam",
+  "bong den",
+  "thiet bi dien",
+  "noi chien",
+  "binh giu nhiet",
+  "may say toc",
+  "tai nghe",
+  "chuot gaming",
+  "ban phim co",
+  "pin sac du phong",
+  "cu sac",
+  "cap sac",
+  "kem chong nang",
+  "nuoc tay trang",
+  "sua rua mat",
+];
+
+function stripVietnameseTones(str = "") {
+  return String(str)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase();
+}
+
+function isCleanFashionRecord(item) {
+  if (!item) return false;
+  const blob = stripVietnameseTones(
+    `${item.category || ""} ${item.productName || ""} ${(item.tags || []).join(" ")}`
+  );
+  return !NON_FASHION_BLOCK_TERMS.some((term) => blob.includes(term));
+}
 
 /**
  * Parse nội dung CSV / TSV (hỗ trợ cả dấu ngoặc kép có chứa dấu phẩy bên trong)
@@ -80,22 +123,27 @@ function normalizeCatalogItem(raw, index = 0) {
   };
 
   const productName = String(
-    pick("productName", "name", "title", "Tên sản phẩm", "Ten san pham", "ten_sp") || ""
+    pick("productName", "name", "title", "Tên sản phẩm", "Tên SP", "Ten san pham", "ten_sp", "Sản phẩm") || ""
   ).trim();
   if (!productName) return null;
 
   const parsePriceNum = (v) => {
     if (v === null || v === undefined || v === "") return 0;
-    if (typeof v === "number") return v;
-    const cleaned = String(v).replace(/[^0-9.]/g, "");
-    return Number(cleaned) || 0;
+    if (typeof v === "number") return Math.round(v);
+    const rawStr = String(v).trim().toLowerCase();
+    if (/^\d+([.,]\d+)?k$/.test(rawStr)) {
+      return Math.round(parseFloat(rawStr.replace(",", ".")) * 1000);
+    }
+    // Bỏ dấu phân cách nghìn kiểu VN (149.000 hoặc 149,000)
+    const digitsOnly = rawStr.replace(/[^\d]/g, "");
+    return Number(digitsOnly) || 0;
   };
 
-  const price = parsePriceNum(pick("price", "currentPrice", "Giá", "Gia", "gia_ban"));
+  const price = parsePriceNum(pick("price", "currentPrice", "Giá", "Giá bán", "Gia", "gia_ban"));
   if (price <= 0) return null;
 
   const originalPrice =
-    parsePriceNum(pick("originalPrice", "Giá gốc", "Gia goc", "gia_goc")) ||
+    parsePriceNum(pick("originalPrice", "Giá gốc", "Giá niêm yết", "Gia goc", "gia_goc")) ||
     Math.round(price * 1.25);
 
   const ratingRaw = parseFloat(
@@ -107,7 +155,7 @@ function normalizeCatalogItem(raw, index = 0) {
   if (rating < 4.9) return null;
 
   const productUrl = String(
-    pick("productUrl", "url", "link", "shopeeUrl", "Link sản phẩm", "Link") ||
+    pick("productUrl", "url", "link", "shopeeUrl", "Link sản phẩm", "Link Shopee", "Link SP", "Link") ||
       `https://shopee.vn/product/407338006/${10000000000 + index}`
   ).trim();
 
@@ -152,16 +200,42 @@ function normalizeCatalogItem(raw, index = 0) {
         .filter((w) => w.length > 2)
         .slice(0, 8);
 
+  let normalizedImage = pick(
+    "imageUrl",
+    "image",
+    "pngUrl",
+    "Ảnh PNG",
+    "Anh PNG",
+    "Link ảnh",
+    "Hình ảnh",
+    "Ảnh sản phẩm",
+    "Image"
+  );
+  if (normalizedImage) {
+    normalizedImage = String(normalizedImage).trim();
+    if (/^[a-z0-9-]+$/i.test(normalizedImage) && !normalizedImage.startsWith("http")) {
+      normalizedImage = `https://down-vn.img.susercontent.com/file/${normalizedImage}`;
+    }
+  } else {
+    const imgIdMatch = productUrl.match(/[?&]image_ids=([^&#]+)/i);
+    if (imgIdMatch) {
+      const firstId = decodeURIComponent(imgIdMatch[1]).split(",")[0].trim();
+      if (firstId && /^[a-z0-9_-]+$/i.test(firstId)) {
+        normalizedImage = `https://down-vn.img.susercontent.com/file/${firstId}`;
+      }
+    }
+  }
+
   return {
     itemId,
     shopId,
     platform,
     category: String(
-      pick("category", "Danh mục", "Danh muc", "nganh_hang") || "Sản phẩm Shopee Mall"
+      pick("category", "Danh mục", "Ngành hàng", "Loại", "Danh muc", "nganh_hang") || "Thời trang 5⭐ Official Mall"
     ).trim(),
     productName,
     shopName: String(
-      pick("shopName", "Tên shop", "Ten shop", "shop") ||
+      pick("shopName", "Tên shop", "Shop", "Ten shop", "shop") ||
         (platform === "TIKTOK" ? "TikTok Shop Official Mall" : "Shopee Mall Official Store")
     ).trim(),
     isMall: true,
@@ -171,19 +245,18 @@ function normalizeCatalogItem(raw, index = 0) {
     min90dPrice,
     median90dPrice,
     max90dPrice,
-    sales: parsePriceNum(pick("sales", "Đã bán", "Da ban")) || 5000,
+    sales: parsePriceNum(pick("sales", "Đã bán", "Lượt bán", "Da ban")) || 5000,
     commissionRate:
       parseFloat(pick("commissionRate", "Hoa hồng", "hoa_hong")) ||
       (platform === "TIKTOK" ? 0.2 : 0.12),
-    imageUrl:
-      pick("imageUrl", "image", "pngUrl", "Ảnh PNG", "Anh PNG", "Link ảnh") || null,
+    imageUrl: normalizedImage || null,
     productUrl,
     tags,
   };
 }
 
 /**
- * Đọc danh sách sản phẩm từ nguồn đầu vào (JSON file, CSV file, hoặc URL Google Sheet CSV)
+ * Đọc danh sách sản phẩm từ nguồn đầu vào (Excel .xlsx/.xls, JSON file, CSV file, hoặc URL Google Sheet)
  */
 async function loadRawRecordsFromSource(sourcePathOrUrl) {
   if (!sourcePathOrUrl) {
@@ -192,8 +265,15 @@ async function loadRawRecordsFromSource(sourcePathOrUrl) {
   }
 
   if (/^https?:\/\//i.test(sourcePathOrUrl)) {
+    let fetchUrl = sourcePathOrUrl.trim();
+    const sheetMatch = fetchUrl.match(/https:\/\/docs\.google\.com\/spreadsheets\/d\/([^/]+)/i);
+    if (sheetMatch && !fetchUrl.includes("export?format=csv")) {
+      const gidMatch = fetchUrl.match(/gid=(\d+)/i);
+      const gidParam = gidMatch ? `&gid=${gidMatch[1]}` : "";
+      fetchUrl = `https://docs.google.com/spreadsheets/d/${sheetMatch[1]}/export?format=csv${gidParam}`;
+    }
     const axios = require("axios");
-    const res = await axios.get(sourcePathOrUrl, { timeout: 15000 });
+    const res = await axios.get(fetchUrl, { timeout: 15000 });
     if (typeof res.data === "object" && Array.isArray(res.data)) {
       return res.data;
     }
@@ -205,8 +285,23 @@ async function loadRawRecordsFromSource(sourcePathOrUrl) {
     throw new Error(`Không tìm thấy file dữ liệu tại: ${resolvedPath}`);
   }
 
+  const lowerPath = resolvedPath.toLowerCase();
+  if (lowerPath.endsWith(".xlsx") || lowerPath.endsWith(".xls")) {
+    if (!XLSX) {
+      throw new Error("Thiếu thư viện 'xlsx'. Chạy: npm install xlsx");
+    }
+    const workbook = XLSX.readFile(resolvedPath);
+    const firstSheetName = workbook.SheetNames.find((name) => {
+      const ws = workbook.Sheets[name];
+      const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+      return rows.length > 0;
+    });
+    if (!firstSheetName) return [];
+    return XLSX.utils.sheet_to_json(workbook.Sheets[firstSheetName], { defval: "" });
+  }
+
   const content = fs.readFileSync(resolvedPath, "utf8");
-  if (resolvedPath.toLowerCase().endsWith(".json")) {
+  if (lowerPath.endsWith(".json")) {
     const parsed = JSON.parse(content);
     return Array.isArray(parsed) ? parsed : parsed.products || parsed.items || [];
   }
@@ -216,18 +311,22 @@ async function loadRawRecordsFromSource(sourcePathOrUrl) {
 
 /**
  * Hàm chạy import chính: chuẩn hóa data 4.9 - 5.0 sao, lưu vào sampleCatalog.json & đồng bộ DB Prisma (nếu có kết nối DB)
+ * Mặc định replaceExisting = true để dọn sạch data thập cẩm/cũ không thuộc tập thời trang chuẩn.
  */
-async function seedCatalog(sourcePathOrUrl = null, { syncDb = true, saveJson = true } = {}) {
+async function seedCatalog(
+  sourcePathOrUrl = null,
+  { syncDb = true, saveJson = true, replaceExisting = true, fashionOnly = true } = {}
+) {
   const rawRecords = await loadRawRecordsFromSource(sourcePathOrUrl);
   const normalized = [];
   const seenIds = new Set();
 
   for (let i = 0; i < rawRecords.length; i++) {
     const item = normalizeCatalogItem(rawRecords[i], i);
-    if (item && !seenIds.has(item.itemId)) {
-      seenIds.add(item.itemId);
-      normalized.push(item);
-    }
+    if (!item || seenIds.has(item.itemId)) continue;
+    if (fashionOnly && !isCleanFashionRecord(item)) continue;
+    seenIds.add(item.itemId);
+    normalized.push(item);
   }
 
   if (saveJson && normalized.length > 0) {
@@ -235,10 +334,18 @@ async function seedCatalog(sourcePathOrUrl = null, { syncDb = true, saveJson = t
   }
 
   let dbSyncedCount = 0;
+  let dbRemovedCount = 0;
   if (syncDb && process.env.DATABASE_URL) {
     try {
       const prisma = require("../src/config/prisma");
       if (prisma && prisma.productCatalog) {
+        if (replaceExisting && normalized.length > 0) {
+          const validIds = normalized.map((item) => item.itemId);
+          const removed = await prisma.productCatalog.deleteMany({
+            where: { itemId: { notIn: validIds } },
+          });
+          dbRemovedCount = removed?.count || 0;
+        }
         for (const item of normalized) {
           await prisma.productCatalog.upsert({
             where: { itemId: item.itemId },
@@ -294,6 +401,7 @@ async function seedCatalog(sourcePathOrUrl = null, { syncDb = true, saveJson = t
     totalInput: rawRecords.length,
     importedCount: normalized.length,
     dbSyncedCount,
+    dbRemovedCount,
     catalogPath: SAMPLE_CATALOG_PATH,
     items: normalized,
   };
@@ -313,11 +421,15 @@ function getLocalCatalog() {
 }
 
 if (require.main === module) {
-  const inputSource = process.argv[2] || null;
-  seedCatalog(inputSource)
+  require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
+  const args = process.argv.slice(2);
+  const replaceExisting = !args.includes("--no-replace");
+  const fashionOnly = !args.includes("--all-categories");
+  const inputSource = args.find((a) => !a.startsWith("--")) || null;
+  seedCatalog(inputSource, { replaceExisting, fashionOnly })
     .then((res) => {
       console.log(
-        `✅ [Seed Catalog AI Bé Ping] Đã nạp thành công ${res.importedCount}/${res.totalInput} sản phẩm chuẩn 4.9 - 5.0⭐ & Mall (DB synced: ${res.dbSyncedCount})`
+        `✅ [Seed Catalog AI Bé Ping] Đã nạp ${res.importedCount}/${res.totalInput} SP thời trang 4.9 - 5.0⭐ & Mall (DB synced: ${res.dbSyncedCount}, removed stale: ${res.dbRemovedCount})`
       );
       console.log(`📁 File Catalog: ${res.catalogPath}`);
     })
@@ -332,5 +444,6 @@ module.exports = {
   getLocalCatalog,
   normalizeCatalogItem,
   parseCsvContent,
+  isCleanFashionRecord,
 };
 

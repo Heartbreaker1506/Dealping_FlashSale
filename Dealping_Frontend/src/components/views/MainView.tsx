@@ -311,6 +311,7 @@ export function MainView({
           ? {
               productName: analytics.name,
               imageUrl: activeSlotState.imageUrl ?? undefined,
+              images: activeSlotState.images,
               price: analytics.currentPrice,
               buyUrl: analytics.buyUrl,
             }
@@ -886,6 +887,7 @@ export function MainView({
               ? {
                   productName: modalAnalytics.name,
                   imageUrl: modalSlotState.imageUrl ?? undefined,
+                  images: modalSlotState.images,
                   price: modalAnalytics.currentPrice,
                   buyUrl: modalAnalytics.buyUrl,
                 }

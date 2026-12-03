@@ -22,6 +22,7 @@ import { pricingService } from "../../services"
 export interface ARTryOnProduct {
   productName: string
   imageUrl?: string | null
+  images?: string[]
   price?: number
   buyUrl?: string | null
 }
@@ -844,6 +845,39 @@ export function ARTryOnModal({
                     )}
                   </div>
                 </div>
+
+                {product?.images && product.images.length > 1 && (
+                  <div className="mt-2.5 pt-2 border-t border-white/10">
+                    <span className="text-[10px] font-semibold text-slate-300 block mb-1.5">
+                      Chọn ảnh sản phẩm ({product.images.length} ảnh Shopee):
+                    </span>
+                    <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                      {product.images.slice(0, 8).map((imgUrl, idx) => {
+                        const isSelected = activeImageUrl === imgUrl
+                        return (
+                          <button
+                            key={`${imgUrl}-${idx}`}
+                            type="button"
+                            onClick={() => setActiveImageUrl(imgUrl)}
+                            title={`Ảnh #${idx + 1}`}
+                            className={`w-10 h-10 rounded-lg overflow-hidden border shrink-0 transition cursor-pointer ${
+                              isSelected
+                                ? "border-cyan-400 ring-2 ring-cyan-400/50"
+                                : "border-white/15 opacity-75 hover:opacity-100"
+                            }`}
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={`Ảnh ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Manual Fit Adjustment Controls */}

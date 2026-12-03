@@ -173,6 +173,61 @@ function identifyPlatform(hostname) {
   return null;
 }
 
+function normalizeShopeeImageUrl(rawImg) {
+  if (!rawImg || typeof rawImg !== "string") return null;
+  const trimmed = rawImg.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9_-]+$/i.test(trimmed)) {
+    return `https://down-vn.img.susercontent.com/file/${trimmed}`;
+  }
+  return null;
+}
+
+/**
+ * Bóc image_ids (ảnh sản phẩm/biến thể đang xem) & vModelId ngay trên URL Shopee
+ */
+function extractShopeeUrlHints(urlStr) {
+  const result = {
+    urlImageIds: [],
+    urlImageUrls: [],
+    vModelId: null,
+  };
+  if (!urlStr || typeof urlStr !== "string") return result;
+
+  try {
+    const parsed = new URL(urlStr.trim());
+    const rawImageIds =
+      parsed.searchParams.get("image_ids") ||
+      parsed.searchParams.get("image_id") ||
+      "";
+    if (rawImageIds) {
+      const seen = new Set();
+      for (const part of rawImageIds.split(",")) {
+        const cleanId = decodeURIComponent(part || "").trim();
+        if (!cleanId || seen.has(cleanId)) continue;
+        if (/^[a-z0-9_-]{8,}$/i.test(cleanId) || /^https?:\/\//i.test(cleanId)) {
+          seen.add(cleanId);
+          result.urlImageIds.push(cleanId);
+          const fullUrl = normalizeShopeeImageUrl(cleanId);
+          if (fullUrl) result.urlImageUrls.push(fullUrl);
+        }
+      }
+    }
+
+    const rawModelId =
+      parsed.searchParams.get("vModelId") ||
+      parsed.searchParams.get("model_id") ||
+      parsed.searchParams.get("modelId") ||
+      null;
+    if (rawModelId && String(rawModelId).trim()) {
+      result.vModelId = String(rawModelId).trim();
+    }
+  } catch {}
+
+  return result;
+}
+
 async function parseProductLink(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") {
     throw new ApiError(400, "URL không hợp lệ");
@@ -194,7 +249,9 @@ async function parseProductLink(rawUrl) {
     throw new ApiError(400, "Link không thuộc hệ thống Shopee, TikTok Shop hoặc Lazada");
   }
 
+  const rawHints = extractShopeeUrlHints(rawUrl);
   const longUrl = isShortLink(rawUrl) ? await resolveShortLink(rawUrl) : rawUrl;
+  const longHints = extractShopeeUrlHints(longUrl);
   const ids = extractIdsFromLongUrl(longUrl);
   const finalPlatform = identifyPlatform(new URL(longUrl).hostname) || platform;
 
@@ -202,11 +259,21 @@ async function parseProductLink(rawUrl) {
     throw new ApiError(400, "Không trích xuất được itemId/shopId từ link Shopee này");
   }
 
+  const mergedImageIds = Array.from(
+    new Set([...longHints.urlImageIds, ...rawHints.urlImageIds])
+  );
+  const mergedImageUrls = mergedImageIds
+    .map(normalizeShopeeImageUrl)
+    .filter(Boolean);
+
   return {
     platform: finalPlatform,
     itemId: ids ? ids.itemId : null,
     shopId: ids ? ids.shopId : null,
-    resolvedUrl: longUrl
+    resolvedUrl: longUrl,
+    urlImageIds: mergedImageIds,
+    urlImageUrls: mergedImageUrls,
+    vModelId: longHints.vModelId || rawHints.vModelId || null,
   };
 }
 
@@ -215,6 +282,8 @@ module.exports = {
   resolveShortLink,
   extractIdsFromLongUrl,
   extractProductNameFromUrl,
+  extractShopeeUrlHints,
+  normalizeShopeeImageUrl,
   parseProductLink,
-  identifyPlatform
+  identifyPlatform,
 };

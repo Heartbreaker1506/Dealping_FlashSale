@@ -11,6 +11,7 @@ export interface InspectPrefillHint {
   max90dPrice?: number
   cashbackAmount?: number
   imageUrl?: string
+  images?: string[]
   affiliateUrl?: string
   platform?: string
 }
@@ -31,6 +32,7 @@ export interface SlotItemState {
   originalPrice: number
   voucherPrice: number | null
   imageUrl: string | null
+  images?: string[]
   affiliateUrl: string | null
   previewLoading: boolean
   sending: boolean
@@ -63,6 +65,7 @@ const createInitialSlotState = (defaultName = ""): SlotItemState => ({
   originalPrice: 0,
   voucherPrice: null,
   imageUrl: null,
+  images: [],
   affiliateUrl: null,
   previewLoading: false,
   sending: false,
@@ -173,6 +176,12 @@ const buildCatalogInspectFallback = (
     previewPrice: pricingService.formatVND(curPrice),
     voucherPrice: null,
     imageUrl: partialPreview?.imageUrl || prefill.imageUrl || prev.imageUrl,
+    images:
+      Array.isArray(partialPreview?.images) && partialPreview.images.length > 0
+        ? partialPreview.images
+        : prefill.images?.length
+        ? prefill.images
+        : prev.images || [],
     affiliateUrl:
       partialPreview?.affiliateUrl ||
       prefill.affiliateUrl ||
@@ -384,6 +393,12 @@ export function useTrackingSlots(
                   previewPrice: pricingService.formatVND(rawPrice),
                   voucherPrice: initialVoucher,
                   imageUrl: data.imageUrl || prev.imageUrl,
+                  images:
+                    Array.isArray(data.images) && data.images.length > 0
+                      ? data.images
+                      : data.imageUrl
+                      ? [data.imageUrl]
+                      : prev.images || [],
                   affiliateUrl: data.affiliateUrl || data.offerLink || prev.affiliateUrl,
                   targetPrice: pricingService.formatInputNumber(autoTarget),
                   variantOptions,
@@ -634,6 +649,14 @@ export function useTrackingSlots(
           previewPrice: pricingService.formatVND(rawPrice),
           voucherPrice: initialVoucher,
           imageUrl: data.imageUrl || prefillProduct?.imageUrl || targetSlot.imageUrl,
+          images:
+            Array.isArray(data.images) && data.images.length > 0
+              ? data.images
+              : data.imageUrl
+              ? [data.imageUrl]
+              : prefillProduct?.images?.length
+              ? prefillProduct.images
+              : targetSlot.images || [],
           affiliateUrl:
             data.affiliateUrl ||
             data.offerLink ||
@@ -673,6 +696,12 @@ export function useTrackingSlots(
           ...prev,
           ...nextPreviewFields,
           imageUrl: data.imageUrl || prev.imageUrl,
+          images:
+            Array.isArray(data.images) && data.images.length > 0
+              ? data.images
+              : data.imageUrl
+              ? [data.imageUrl]
+              : prev.images || [],
           affiliateUrl: data.affiliateUrl || data.offerLink || prev.affiliateUrl,
           variant: firstVariant || prev.variant,
           priceHistory: resolvedHistory || prev.priceHistory,

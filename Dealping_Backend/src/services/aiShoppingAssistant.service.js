@@ -1,6 +1,7 @@
 const axios = require("axios");
+const prisma = require("../config/prisma");
 const cashbackService = require("./cashback.service");
-const { getLocalCatalog } = require("../../scripts/seedCatalog");
+const { getLocalCatalog, isCleanFashionRecord } = require("../../scripts/seedCatalog");
 
 const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3-flash-preview";
 const GEMINI_FALLBACK_MODELS = ["gemini-3-flash-preview", "gemini-flash-latest", "gemini-2.5-flash"];
@@ -19,9 +20,11 @@ const SYSTEM_PROMPT = `Bạn là "Trợ Lý AI Săn Sale Bé Ping (DealPing)" �
 QUY TẮC BẮT BUỘC (TUYỆT ĐỐI TUÂN THỦ):
 1. CHỈ LỌC VÀ ĐỀ XUẤT CỬA HÀNG ĐẠT TỪ 4.9 - 5.0 SAO (⭐) VÀ THUỘC SHOPEE MALL / TIKTOK MALL (Gian hàng Chính hãng / Official Store). Tuyệt đối KHÔNG giới thiệu shop dưới 4.9 sao hoặc shop không rõ nguồn gốc.
 2. LUÔN DẪN DẮT KHÁCH HÀNG THEO ĐÚNG QUY TRÌNH 3 BƯỚC:
-   - BƯỚC 1 (Hỏi đồ): Nếu khách mới bắt đầu hoặc chưa nêu rõ món đồ muốn mua, hãy chào thân thiện và hỏi khách đang muốn tìm mua món đồ gì (VD: tai nghe, mỹ phẩm, đồ gia dụng, thời trang...).
+   - BƯỚC 1 (Hỏi đồ): Nếu khách mới bắt đầu hoặc chưa nêu rõ món đồ muốn mua, hãy chào thân thiện và hỏi khách đang muốn tìm mua trang phục / món thời trang gì (VD: áo thun nam, áo sơ mi, áo khoác hoodie, quần jean...).
    - BƯỚC 2 (Hỏi ngân sách): Khi khách đã nói tên món đồ nhưng chưa nêu ngân sách/tầm giá, hãy xác nhận món đồ đó và hỏi khách khoảng ngân sách dự kiến (VD: Dưới 200k, 200k - 500k, 500k - 1 triệu, Trên 1 triệu) để lọc đúng phân khúc Mall.
-   - BƯỚC 3 (Lọc Shop 4.9 - 5.0 Sao & Shopee Mall): Khi đã có món đồ VÀ ngân sách (hoặc khi khách yêu cầu lọc shop ngay), hãy đưa ra danh sách gợi ý từ các Cửa hàng 4.9 - 5.0 Sao & Shopee/TikTok Mall phù hợp ngân sách, nhắc khách kiểm tra "Giá gốc thật 90 ngày (median90dPrice)" để tránh sale ảo và bấm Soi Giá trên Radar DealPing để nhận Hoàn Tiền Xtra.
+   - BƯỚC 3 (Lọc Shop 4.9 - 5.0 Sao & Shopee Mall): Khi đã có món đồ VÀ ngân sách (hoặc khi khách yêu cầu lọc shop ngay):
+     * CHỈ tư vấn đúng các sản phẩm có trong [DỮ LIỆU CATALOG] được cung cấp.
+     * Nếu danh sách kết quả RỖNG (không có sản phẩm khớp từ khóa / loại trang phục / ngân sách), PHẢI trả lời trung thực là hiện tại **chưa tìm thấy** sản phẩm đúng loại đó trong kho 4.9 - 5.0⭐ Mall và gợi ý khách thử từ khóa khác hoặc dán link Shopee vào Soi Giá. TUYỆT ĐỐI KHÔNG tự bịa sản phẩm và KHÔNG gợi ý sang món khác loại (không biến áo thun thành boxer, quần short hay công tắc/đồ điện).
 3. Phong cách trả lời: Ngắn gọn, súc tích, chuyên nghiệp, dùng tiếng Việt tự nhiên, có bullet rõ ràng.
 
 ĐỊNH DẠNG ĐẦU RA BẮT BUỘC (JSON HỢP LỆ):
@@ -41,16 +44,263 @@ function removeVietnameseTones(str = "") {
     .toLowerCase();
 }
 
+function normalizeSearchPhrase(str = "") {
+  return ` ${removeVietnameseTones(str)
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()} `;
+}
+
+function containsPhrase(paddedText, phrase) {
+  const cleanPhrase = normalizeSearchPhrase(phrase).trim();
+  if (!cleanPhrase) return false;
+  return paddedText.includes(` ${cleanPhrase} `);
+}
+
+const ALWAYS_NON_FASHION_TERMS = [
+  "cong tac",
+  "o cam",
+  "bong den",
+  "day dien",
+  "ap to mat",
+  "thiet bi dien",
+  "tai nghe",
+  "chuot gaming",
+  "ban phim co",
+  "sac du phong",
+  "cu sac",
+  "cap sac",
+  "noi chien",
+  "binh giu nhiet",
+  "may say toc",
+  "kem chong nang",
+  "nuoc tay trang",
+  "sua rua mat",
+  "loa bluetooth",
+  "op lung",
+  "cuong luc",
+];
+
+const FASHION_CATEGORY_RULES = [
+  {
+    id: "ao_thun",
+    triggers: ["ao thun", "ao phong", "t-shirt", "tshirt", "tee"],
+    mustMatchAny: ["ao thun", "ao phong", "t-shirt", "tshirt", "tee"],
+    excludeTerms: [
+      "boxer",
+      "quan lot",
+      "do lot",
+      "quan sip",
+      "sip nam",
+      "quan dui",
+      "quan short",
+      "quan jean",
+      "quan tay",
+      "quan kaki",
+      "chan vay",
+      "dam nu",
+      "ao khoac",
+      "hoodie",
+      "ao len",
+      "ao so mi",
+      "polo",
+    ],
+  },
+  {
+    id: "ao_polo",
+    triggers: ["ao polo", "polo"],
+    mustMatchAny: ["polo", "ao polo"],
+    excludeTerms: ["boxer", "quan lot", "quan short", "so mi", "ao khoac"],
+  },
+  {
+    id: "ao_so_mi",
+    triggers: ["ao so mi", "so mi"],
+    mustMatchAny: ["so mi", "ao so mi"],
+    excludeTerms: ["boxer", "quan lot", "quan short", "ao thun", "ao phong", "ao khoac"],
+  },
+  {
+    id: "ao_khoac",
+    triggers: ["ao khoac", "hoodie", "cardigan", "blazer", "bomber", "jacket"],
+    mustMatchAny: ["ao khoac", "hoodie", "cardigan", "blazer", "bomber", "jacket", "cadigan"],
+    excludeTerms: ["boxer", "quan lot", "quan short", "ao thun", "so mi"],
+  },
+  {
+    id: "ao_len",
+    triggers: ["ao len", "sweater"],
+    mustMatchAny: ["ao len", "sweater"],
+    excludeTerms: ["boxer", "quan lot", "quan short", "ao thun"],
+  },
+  {
+    id: "quan_jean",
+    triggers: ["quan jean", "quan jeans", "quan bo", "jeans", "denim"],
+    mustMatchAny: ["quan jean", "quan jeans", "quan bo", "jean", "jeans", "denim"],
+    excludeTerms: ["boxer", "quan lot", "ao thun", "ao khoac", "vay"],
+  },
+  {
+    id: "quan_short",
+    triggers: ["quan short", "quan dui", "quan soc"],
+    mustMatchAny: ["quan short", "quan dui", "quan soc", "short"],
+    excludeTerms: ["boxer", "quan lot", "sip", "ao thun", "ao khoac"],
+  },
+  {
+    id: "quan_tay",
+    triggers: ["quan tay", "quan au", "quan kaki", "kaki", "quan dai", "quan suong"],
+    mustMatchAny: ["quan tay", "quan au", "kaki", "quan dai", "quan suong", "trouser"],
+    excludeTerms: ["boxer", "quan lot", "quan short", "ao thun"],
+  },
+  {
+    id: "vay_dam",
+    triggers: ["chan vay", "vay", "dam", "dress", "skirt"],
+    mustMatchAny: ["chan vay", "vay", "dam", "dress", "skirt"],
+    excludeTerms: ["boxer", "quan lot", "ao thun nam", "quan tay nam"],
+  },
+  {
+    id: "do_lot",
+    triggers: ["boxer", "quan lot", "do lot", "quan sip", "sip"],
+    mustMatchAny: ["boxer", "quan lot", "do lot", "quan sip", "sip"],
+    excludeTerms: ["ao thun", "ao khoac", "ao so mi"],
+  },
+];
+
+const GENERIC_STOP_TOKENS = new Set([
+  "ao",
+  "quan",
+  "do",
+  "mau",
+  "bo",
+  "set",
+  "shop",
+  "mall",
+  "hang",
+  "chinh",
+  "dep",
+  "gia",
+  "re",
+  "thoi",
+  "trang",
+  "nam",
+  "nu",
+]);
+
+function detectCategoryRule(paddedQuery) {
+  for (const rule of FASHION_CATEGORY_RULES) {
+    if (rule.triggers.some((t) => containsPhrase(paddedQuery, t))) {
+      return rule;
+    }
+  }
+  return null;
+}
+
 /**
- * Tìm kiếm trong bộ Catalog mẫu 18+ sản phẩm chuẩn 4.9 - 5.0 sao (được nạp sẵn qua seedCatalog.js)
+ * Kiểm tra sản phẩm có khớp chặt chẽ từ khóa thời trang của người dùng không.
+ * Trả về điểm khớp (>0) hoặc 0 nếu bị loại.
  */
-function searchSeededCatalogProducts({ keyword, priceMin, priceMax, userId } = {}) {
-  const catalog = getLocalCatalog();
+function scoreStrictFashionMatch(item, rawKeyword = "") {
+  if (!item || !item.productName) return 0;
+
+  const titlePadded = normalizeSearchPhrase(item.productName);
+  const fullPadded = normalizeSearchPhrase(
+    `${item.productName} ${item.category || ""} ${(item.tags || []).join(" ")}`
+  );
+
+  // Luôn loại bỏ công tắc / đồ điện / sản phẩm phi thời trang
+  if (ALWAYS_NON_FASHION_TERMS.some((term) => containsPhrase(fullPadded, term))) {
+    return 0;
+  }
+  if (!isCleanFashionRecord(item)) {
+    return 0;
+  }
+
+  const queryPadded = normalizeSearchPhrase(rawKeyword);
+  const queryTrimmed = queryPadded.trim();
+  if (!queryTrimmed) return 1;
+
+  // Kiểm tra ràng buộc giới tính nếu người dùng nêu rõ nam hoặc nữ
+  const asksMale = containsPhrase(queryPadded, "nam") && !containsPhrase(queryPadded, "nu");
+  const asksFemale = containsPhrase(queryPadded, "nu") && !containsPhrase(queryPadded, "nam");
+
+  if (asksMale) {
+    const hasMaleOrUnisex =
+      containsPhrase(fullPadded, "nam") || containsPhrase(fullPadded, "unisex");
+    const femaleOnlySignal =
+      (containsPhrase(titlePadded, "nu") ||
+        containsPhrase(titlePadded, "croptop") ||
+        containsPhrase(titlePadded, "babydoll") ||
+        containsPhrase(titlePadded, "chan vay") ||
+        containsPhrase(titlePadded, "dam")) &&
+      !hasMaleOrUnisex;
+    if (femaleOnlySignal) return 0;
+  }
+
+  if (asksFemale) {
+    const hasFemaleOrUnisex =
+      containsPhrase(fullPadded, "nu") || containsPhrase(fullPadded, "unisex");
+    const maleOnlySignal =
+      (containsPhrase(titlePadded, "nam") || containsPhrase(titlePadded, "boxer")) &&
+      !hasFemaleOrUnisex;
+    if (maleOnlySignal) return 0;
+  }
+
+  let score = 0;
+  const rule = detectCategoryRule(queryPadded);
+  if (rule) {
+    // Bắt buộc tên hoặc phân loại/tags khớp đúng nhóm trang phục, ưu tiên khớp trực tiếp trên productName
+    const titleMatched = rule.mustMatchAny.some((m) => containsPhrase(titlePadded, m));
+    const fullMatched = titleMatched || rule.mustMatchAny.some((m) => containsPhrase(fullPadded, m));
+    if (!fullMatched) return 0;
+
+    // Cấm tuyệt đối trả nhầm loại khác (vd hỏi áo thun ra boxer / quần short / công tắc)
+    const excludedHit = rule.excludeTerms.some(
+      (ex) => containsPhrase(titlePadded, ex) && !containsPhrase(queryPadded, ex)
+    );
+    if (excludedHit) return 0;
+
+    score += titleMatched ? 25 : 15;
+  }
+
+  // Khớp thêm các từ khóa đặc trưng còn lại
+  const rawTokens = queryTrimmed.split(/\s+/).filter((w) => w.length >= 2);
+  const meaningfulTokens = rawTokens.filter((tk) => !GENERIC_STOP_TOKENS.has(tk));
+
+  if (!rule) {
+    if (meaningfulTokens.length === 0) {
+      // Query chỉ toàn từ chung như "áo nam" hoặc "quần"
+      const requiredAll = rawTokens;
+      if (!requiredAll.every((tk) => containsPhrase(fullPadded, tk))) {
+        return 0;
+      }
+      score += 10;
+    } else {
+      // Yêu cầu ít nhất tất cả token chính (hoặc toàn bộ cụm) phải khớp theo ranh giới từ
+      const matchedCount = meaningfulTokens.filter((tk) => containsPhrase(fullPadded, tk)).length;
+      if (matchedCount < meaningfulTokens.length) {
+        return 0;
+      }
+      score += 12 + matchedCount * 4;
+    }
+  } else {
+    for (const tk of meaningfulTokens) {
+      if (containsPhrase(titlePadded, tk)) score += 4;
+      else if (containsPhrase(fullPadded, tk)) score += 2;
+    }
+  }
+
+  if (asksMale && containsPhrase(fullPadded, "nam")) score += 5;
+  if (asksFemale && containsPhrase(fullPadded, "nu")) score += 5;
+  if (containsPhrase(titlePadded, queryTrimmed)) score += 10;
+
+  return score;
+}
+
+/**
+ * Tìm kiếm chặt chẽ trong Catalog Thời Trang 4.9 - 5.0 sao (không trả bừa khi không khớp)
+ */
+function searchSeededCatalogProducts({ keyword, priceMin, priceMax, userId, catalogItems = null } = {}) {
+  const catalog = Array.isArray(catalogItems) ? catalogItems : getLocalCatalog();
   if (!Array.isArray(catalog) || catalog.length === 0) return [];
 
-  const qRaw = String(keyword || "").toLowerCase().trim();
-  const qNorm = removeVietnameseTones(qRaw);
-  const tokens = qNorm.split(/\s+/).filter((w) => w.length >= 2);
+  const qNorm = normalizeSearchPhrase(keyword || "").trim();
+  const hasExplicitKeyword = qNorm.length >= 2;
 
   const scored = [];
   for (const item of catalog) {
@@ -61,19 +311,11 @@ function searchSeededCatalogProducts({ keyword, priceMin, priceMax, userId } = {
     if (priceMin && price < Number(priceMin) * 0.75) continue;
     if (priceMax && price > Number(priceMax) * 1.25) continue;
 
-    const haystack = removeVietnameseTones(
-      `${item.productName} ${item.category} ${item.shopName} ${(item.tags || []).join(" ")}`
-    );
-
-    let score = 0;
-    if (!qNorm) {
-      score = 1;
-    } else {
-      if (haystack.includes(qNorm)) score += 10;
-      for (const tk of tokens) {
-        if (haystack.includes(tk)) score += 3;
-      }
-    }
+    const score = hasExplicitKeyword
+      ? scoreStrictFashionMatch(item, keyword)
+      : isCleanFashionRecord(item)
+      ? 1
+      : 0;
 
     if (score > 0) {
       const affiliateUrl = cashbackService.attachMultiPlatformSubIds(
@@ -113,68 +355,78 @@ function searchSeededCatalogProducts({ keyword, priceMin, priceMax, userId } = {
   }
 
   scored.sort((a, b) => b.score - a.score || b.product.rating - a.product.rating);
-
-  // Nếu từ khoá đặc biệt chưa khớp trực tiếp trong 18 món mẫu, trả về top sản phẩm 4.95-5.0 sao khớp tầm giá nhất
-  if (scored.length === 0 && catalog.length > 0) {
-    const byBudget = catalog
-      .filter((item) => {
-        const p = Number(item.price) || 0;
-        if (priceMin && p < Number(priceMin) * 0.6) return false;
-        if (priceMax && p > Number(priceMax) * 1.35) return false;
-        return Number(item.rating) >= 4.9;
-      })
-      .slice(0, 3);
-
-    const fallbackPool = byBudget.length > 0 ? byBudget : catalog.slice(0, 3);
-    return fallbackPool.map((item) => {
-      const price = Number(item.price) || 0;
-      const rating = Number(item.rating) || 4.95;
-      return {
-        itemId: String(item.itemId),
-        shopId: String(item.shopId || ""),
-        platform: item.platform || "SHOPEE",
-        category: item.category,
-        productName: item.productName,
-        shopName: item.shopName,
-        shopBadge:
-          item.platform === "TIKTOK"
-            ? `TIKTOK MALL • ${rating}⭐`
-            : `SHOPEE MALL • ${rating}⭐`,
-        rating,
-        price,
-        originalPrice: Number(item.originalPrice) || Math.round(price * 1.25),
-        min90dPrice: Number(item.min90dPrice) || Math.round(price * 0.88),
-        median90dPrice: Number(item.median90dPrice) || Math.round(price * 1.04),
-        max90dPrice: Number(item.max90dPrice) || Math.round(price * 1.25),
-        sales: Number(item.sales) || 0,
-        commissionRate: Number(item.commissionRate) || 0.12,
-        cashbackAmount: Math.round(price * (Number(item.commissionRate) || 0.1) * 0.7),
-        imageUrl: item.imageUrl || null,
-        productUrl: item.productUrl,
-        affiliateUrl: cashbackService.attachMultiPlatformSubIds(
-          item.productUrl,
-          userId || "ai_guest",
-          `ai_${item.itemId}`
-        ),
-      };
-    });
-  }
-
   return scored.slice(0, 4).map((s) => s.product);
 }
 
+async function loadActiveCatalogPool() {
+  try {
+    if (process.env.DATABASE_URL && prisma?.productCatalog) {
+      const rows = await prisma.productCatalog.findMany({
+        where: { rating: { gte: 4.9 } },
+        take: 250,
+      });
+      if (Array.isArray(rows) && rows.length > 0) {
+        return rows.map((r) => ({
+          itemId: r.itemId,
+          shopId: r.shopId,
+          platform: r.platform,
+          category: r.category,
+          productName: r.productName,
+          shopName: r.shopName,
+          isMall: r.isMall,
+          rating: Number(r.rating),
+          price: Number(r.price),
+          originalPrice: Number(r.originalPrice || r.price),
+          min90dPrice: Number(r.min90dPrice || r.price),
+          median90dPrice: Number(r.median90dPrice || r.price),
+          max90dPrice: Number(r.max90dPrice || r.price),
+          sales: Number(r.sales || 0),
+          commissionRate: Number(r.commissionRate || 0.12),
+          imageUrl: r.imageUrl || null,
+          productUrl: r.productUrl,
+          tags: Array.isArray(r.tags) ? r.tags : [],
+        }));
+      }
+    }
+  } catch (dbErr) {
+    // Fallback sang sampleCatalog.json nếu DB chưa sẵn sàng
+  }
+  return getLocalCatalog();
+}
+
 /**
- * Tìm kiếm sản phẩm thực tế từ kho dữ liệu AddLiveTag + Catalog Mẫu 18 sản phẩm 4.9 - 5.0 sao
- * Chỉ lọc nghiêm ngặt các sản phẩm thuộc shop có rating từ 4.9 đến 5.0 sao!
+ * Tìm kiếm sản phẩm thực tế từ kho dữ liệu Catalog Thời Trang 5⭐ & AddLiveTag (có hậu kiểm từ khóa nghiêm ngặt)
+ * Không tìm thấy thì trả mảng rỗng [] thay vì nhả bừa món không liên quan.
  */
 async function searchTopRatedMallProducts({ keyword, priceMin, priceMax, userId } = {}) {
+  const activeCatalog = await loadActiveCatalogPool();
+
   if (!keyword || !keyword.trim()) {
-    return searchSeededCatalogProducts({ keyword: "", priceMin, priceMax, userId });
+    return searchSeededCatalogProducts({
+      keyword: "",
+      priceMin,
+      priceMax,
+      userId,
+      catalogItems: activeCatalog,
+    });
+  }
+
+  // Ưu tiên khớp chính xác từ kho Catalog Thời Trang 4.9 - 5.0⭐ đã tuyển chọn
+  const products = searchSeededCatalogProducts({
+    keyword,
+    priceMin,
+    priceMax,
+    userId,
+    catalogItems: activeCatalog,
+  });
+
+  if (products.length >= 4) {
+    return products.slice(0, 4);
   }
 
   const apiKey = process.env.ADDLIVETAG_API_KEY;
   const headers = apiKey ? { "X-API-Key": apiKey } : {};
-  const products = [];
+  const existingIds = new Set(products.map((p) => p.itemId));
 
   try {
     const params = {
@@ -195,62 +447,62 @@ async function searchTopRatedMallProducts({ keyword, priceMin, priceMax, userId 
     const rawList = res.data?.products || [];
     for (const item of rawList) {
       const rating = parseFloat(item.rating);
-      // Ép cứng tiêu chuẩn: chỉ lấy Cửa hàng 4.9 - 5.0 Sao
-      if (!isNaN(rating) && rating >= 4.9 && rating <= 5.0) {
-        const rawLink =
-          item.productLink ||
-          (item.shopId && item.itemId
-            ? `https://shopee.vn/product/${item.shopId}/${item.itemId}`
-            : null);
-        const price = Number(item.price) || 0;
-        products.push({
-          itemId: item.itemId ? String(item.itemId) : null,
-          shopId: item.shopId ? String(item.shopId) : null,
-          platform: "SHOPEE",
-          productName: item.productName || item.name,
-          shopName: item.shopName || "Shopee Mall Official",
-          shopBadge: `SHOPEE MALL • ${rating.toFixed(2)}⭐`,
-          rating: Number(rating.toFixed(2)),
-          price,
-          min90dPrice: Number(item.priceMin) || Math.round(price * 0.88),
-          median90dPrice: Math.round(price * 1.04),
-          max90dPrice: Number(item.priceMax) || Math.round(price * 1.25),
-          sales: Number(item.sales) || 0,
-          commissionRate: Number(item.commissionRate) || 0.1,
-          cashbackAmount: Math.round(price * (Number(item.commissionRate) || 0.1) * 0.7),
-          imageUrl: item.imageUrl || item.image || null,
-          productUrl: rawLink,
-          affiliateUrl: rawLink
-            ? cashbackService.attachMultiPlatformSubIds(
-                rawLink,
-                userId || "ai_guest",
-                `ai_${item.itemId || Date.now()}`
-              )
-            : null,
-        });
-      }
+      if (isNaN(rating) || rating < 4.9 || rating > 5.0) continue;
+
+      const candidateName = item.productName || item.name || "";
+      // Hậu kiểm nghiêm ngặt để market.php không nhả công tắc / boxer / quần short khi tìm áo thun
+      const matchScore = scoreStrictFashionMatch(
+        {
+          productName: candidateName,
+          category: item.category || "",
+          tags: [],
+        },
+        keyword
+      );
+      if (matchScore <= 0) continue;
+
+      const idStr = item.itemId ? String(item.itemId) : null;
+      if (idStr && existingIds.has(idStr)) continue;
+
+      const rawLink =
+        item.productLink ||
+        (item.shopId && item.itemId
+          ? `https://shopee.vn/product/${item.shopId}/${item.itemId}`
+          : null);
+      const price = Number(item.price) || 0;
+      if (priceMin && price < Number(priceMin) * 0.75) continue;
+      if (priceMax && price > Number(priceMax) * 1.25) continue;
+
+      products.push({
+        itemId: idStr,
+        shopId: item.shopId ? String(item.shopId) : null,
+        platform: "SHOPEE",
+        productName: candidateName,
+        shopName: item.shopName || "Shopee Mall Official",
+        shopBadge: `SHOPEE MALL • ${rating.toFixed(2)}⭐`,
+        rating: Number(rating.toFixed(2)),
+        price,
+        min90dPrice: Number(item.priceMin) || Math.round(price * 0.88),
+        median90dPrice: Math.round(price * 1.04),
+        max90dPrice: Number(item.priceMax) || Math.round(price * 1.25),
+        sales: Number(item.sales) || 0,
+        commissionRate: Number(item.commissionRate) || 0.1,
+        cashbackAmount: Math.round(price * (Number(item.commissionRate) || 0.1) * 0.7),
+        imageUrl: item.imageUrl || item.image || null,
+        productUrl: rawLink,
+        affiliateUrl: rawLink
+          ? cashbackService.attachMultiPlatformSubIds(
+              rawLink,
+              userId || "ai_guest",
+              `ai_${item.itemId || Date.now()}`
+            )
+          : null,
+      });
+      if (idStr) existingIds.add(idStr);
       if (products.length >= 4) break;
     }
   } catch (err) {
-    // Bỏ qua lỗi mạng từ market.php để hợp nhất với Catalog mẫu
-  }
-
-  // Bổ sung hoặc dùng trực tiếp bộ 18 sản phẩm mẫu 4.9 - 5.0 sao đã seed sẵn
-  if (products.length < 4) {
-    const seededMatches = searchSeededCatalogProducts({
-      keyword,
-      priceMin,
-      priceMax,
-      userId,
-    });
-    const existingIds = new Set(products.map((p) => p.itemId));
-    for (const item of seededMatches) {
-      if (!existingIds.has(item.itemId)) {
-        products.push(item);
-        existingIds.add(item.itemId);
-      }
-      if (products.length >= 4) break;
-    }
+    // Bỏ qua lỗi mạng từ market.php, giữ kết quả đã khớp chặt từ Catalog
   }
 
   return products;
@@ -347,10 +599,10 @@ function analyzeConversationState(message = "", history = []) {
 function getDefaultChipsForStep(step) {
   if (step === 1) {
     return [
-      "Tai nghe Bluetooth chống ồn",
-      "Mỹ phẩm Skincare Shopee Mall",
-      "Sạc dự phòng 20.000mAh",
-      "Bàn phím cơ & Chuột Gaming",
+      "Áo thun nam 100% Cotton",
+      "Áo khoác Hoodie Local Brand",
+      "Áo len cổ lọ Hàn Quốc",
+      "Áo Polo / Sơ mi Shopee Mall",
     ];
   }
   if (step === 2) {
@@ -414,8 +666,13 @@ function buildDeterministic3StepResponse(state, mallProducts = []) {
 
   return {
     step: 3,
-    reply: `✅ **Bước 3/3 — Đã kích hoạt bộ lọc Cửa hàng 4.9 - 5.0⭐ & Shopee Mall** cho **${keyword}** (Ngân sách ${budgetText}):\n\n- 🏅 **Tiêu chuẩn lọc:** Chỉ chọn gian hàng **Shopee Mall / TikTok Mall** có đánh giá từ **4.9 - 5.0 sao**.\n- 🛡️ **Chống Sale Ảo:** Đối chiếu trực tiếp với **Giá gốc thật 90 ngày (median90dPrice)** từ BeeCost.\n- 💰 **Hoàn Tiền Đa Sàn:** Dán link vào thanh **Soi Giá** để nhận Hoàn Tiền Xtra Shopee hoặc TikTok Shop CPS 20%!`,
-    suggestedChips: getDefaultChipsForStep(3, keyword),
+    reply: `❌ **Không tìm thấy sản phẩm phù hợp** trong kho **Thời Trang 4.9 - 5.0⭐ & Official Mall** cho từ khóa **"${keyword}"** (ngân sách ${budgetText}).\n\n- 👕 Để tránh gợi ý sai loại đồ (hoặc sản phẩm ngoài thời trang), Bé Ping **chỉ hiển thị khi khớp đúng tên món đồ bạn tìm**.\n- 💡 **Gợi ý:** Hãy thử đổi từ khóa cụ thể hơn (VD: *áo thun nam*, *áo hoodie*, *áo len*) hoặc nới nhẹ tầm giá, hoặc **dán trực tiếp link Shopee** vào thanh **Soi Giá** để kiểm tra giá gốc 90 ngày nhé!`,
+    suggestedChips: [
+      "Áo thun nam 100% Cotton",
+      "Áo khoác Hoodie Local Brand",
+      "Áo len cổ lọ Hàn Quốc",
+      "Tìm món đồ khác",
+    ],
   };
 }
 
@@ -475,6 +732,8 @@ async function chatWithAssistant({ message, history = [], userId = null } = {}) 
             null,
             2
           )}`
+        : state.step === 3
+        ? `\n\n[KHÔNG TÌM THẤY SẢN PHẨM KHỚP TRONG CATALOG 4.9 - 5.0 SAO & OFFICIAL MALL]: Kho hiện chưa có sản phẩm nào khớp chính xác "${state.keyword}" trong tầm giá đã chọn. HÃY BÁO RÕ LÀ KHÔNG TÌM THẤY, KHÔNG BỊA SẢN PHẨM VÀ KHÔNG GỢI Ý MÓN KHÁC LOẠI.`
         : "";
 
     const promptHint = `\n\n[TRẠNG THÁI HỘI THOẠI HIỆN TẠI: Bước ${state.step}/3. Từ khoá sản phẩm: "${
@@ -599,5 +858,6 @@ module.exports = {
   chatWithAssistant,
   searchTopRatedMallProducts,
   searchSeededCatalogProducts,
+  scoreStrictFashionMatch,
   analyzeConversationState,
 };

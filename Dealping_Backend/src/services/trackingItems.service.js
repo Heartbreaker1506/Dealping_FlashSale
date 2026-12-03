@@ -106,7 +106,10 @@ async function createTrackingItem({
       const priceInfo = await shopeePriceService.fetchCurrentPrice(itemId, shopId, resolvedUrl);
       if (!currentPrice && priceInfo.price > 0) currentPrice = priceInfo.price;
       if (!productName) productName = priceInfo.productName;
-      if (priceInfo.imageUrl) imageUrl = priceInfo.imageUrl;
+      if (priceInfo.imageUrl) {
+        imageUrl = urlImageUrls[0] || priceInfo.imageUrl;
+        images = mergeImagesList(images, priceInfo.images, priceInfo.imageUrl);
+      }
       variants = priceInfo.variants || [];
       // Use actual voucher/commission data from API only — no guessing
       if (priceInfo.isXtra && Number(priceInfo.sellerComFinal) > 0) {
@@ -338,16 +341,43 @@ async function previewTrackingItem(urlParams, options = {}) {
   const finalUrl = urlParams;
   if (!finalUrl) throw new ApiError(400, "Thiếu đường dẫn sản phẩm");
 
-  const { platform, itemId, shopId, resolvedUrl } = await parseProductLink(finalUrl);
+  const {
+    platform,
+    itemId,
+    shopId,
+    resolvedUrl,
+    urlImageIds = [],
+    urlImageUrls = [],
+    vModelId = null,
+  } = await parseProductLink(finalUrl);
 
   let productName = null;
   let currentPrice = null;
-  let imageUrl = null;
+  let imageUrl = urlImageUrls[0] || null;
+  let images = [...urlImageUrls];
   let voucherPrice = null;
   let voucherPending = false;
   let variants = [];
   let isXtra = false;
   let sellerComFinal = 0;
+
+  const mergeImagesList = (...sources) => {
+    const out = [];
+    const seen = new Set();
+    for (const src of sources) {
+      const arr = Array.isArray(src) ? src : src ? [src] : [];
+      for (const item of arr) {
+        if (typeof item !== "string" || !item.trim()) continue;
+        const clean = item.trim();
+        const key = clean.replace(/^https?:\/\/(cf\.shopee\.vn|down-vn\.img\.susercontent\.com)\/file\//i, "");
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(clean);
+        }
+      }
+    }
+    return out;
+  };
 
   const previewUserId = options.userId || "preview_user";
   const previewTrackingId = itemId ? `soi_${itemId}` : `soi_${Date.now()}`;
@@ -420,6 +450,10 @@ async function previewTrackingItem(urlParams, options = {}) {
 
       const cashbackAmount = Math.round(detectedPrice * 0.05);
 
+      const resolvedCacheImages = mergeImagesList(urlImageUrls, cachedData.images, cachedData.imageUrl);
+      const resolvedCachePrimaryImage =
+        urlImageUrls[0] || cachedData.imageUrl || resolvedCacheImages[0] || null;
+
       return {
         productName: cachedName,
         currentPrice: detectedPrice,
@@ -428,7 +462,8 @@ async function previewTrackingItem(urlParams, options = {}) {
         resolvedUrl,
         platform,
         variants: cachedData.variants || [],
-        imageUrl: cachedData.imageUrl || null,
+        imageUrl: resolvedCachePrimaryImage,
+        images: resolvedCacheImages,
         voucherPrice: detectedPrice,
         voucherPending: false,
         affiliateUrl,
@@ -452,7 +487,11 @@ async function previewTrackingItem(urlParams, options = {}) {
         itemId
           ? requestWorkerLivePrice(itemId, resolvedUrl || finalUrl, 1800)
           : Promise.resolve(null),
-        shopeePriceService.fetchCurrentPrice(itemId, shopId, resolvedUrl),
+        shopeePriceService.fetchCurrentPrice(itemId, shopId, resolvedUrl, {
+          urlImageIds,
+          urlImageUrls,
+          vModelId,
+        }),
         shopeePriceService
           .fetchBeeCost90dStats({
             productUrl: resolvedUrl || finalUrl,
@@ -481,7 +520,8 @@ async function previewTrackingItem(urlParams, options = {}) {
         currentPrice = priceInfo.price;
         originalPrice = priceInfo.originalPrice || currentPrice;
         productName = priceInfo.productName;
-        imageUrl = priceInfo.imageUrl || null;
+        images = mergeImagesList(urlImageUrls, priceInfo.images, priceInfo.imageUrl);
+        imageUrl = urlImageUrls[0] || priceInfo.imageUrl || images[0] || null;
         variants = priceInfo.variants || [];
         isXtra = Boolean(priceInfo.isXtra);
         sellerComFinal = Number(priceInfo.sellerComFinal) || 0;
@@ -489,7 +529,8 @@ async function previewTrackingItem(urlParams, options = {}) {
         if (itemId) {
           updateCachedProductMeta(itemId, {
             productName: priceInfo.productName,
-            imageUrl: priceInfo.imageUrl || null,
+            imageUrl,
+            images,
             variants: priceInfo.variants || [],
             originalPrice: priceInfo.originalPrice || priceInfo.price || 0,
             min90dPrice,
@@ -519,8 +560,11 @@ async function previewTrackingItem(urlParams, options = {}) {
         ) {
           productName = workerData.productName;
         }
-        if (!imageUrl && workerData.imageUrl) {
-          imageUrl = workerData.imageUrl;
+        if (workerData.imageUrl) {
+          images = mergeImagesList(images, workerData.imageUrl);
+          if (!imageUrl) {
+            imageUrl = workerData.imageUrl;
+          }
         }
         voucherPending = false;
       } else {
@@ -542,7 +586,10 @@ async function previewTrackingItem(urlParams, options = {}) {
       currentPrice = priceInfo.price;
       originalPrice = priceInfo.originalPrice || currentPrice;
       productName = priceInfo.productName;
-      if (priceInfo.imageUrl) imageUrl = priceInfo.imageUrl;
+      if (priceInfo.imageUrl) {
+        imageUrl = urlImageUrls[0] || priceInfo.imageUrl;
+        images = mergeImagesList(images, priceInfo.images, priceInfo.imageUrl);
+      }
       variants = priceInfo.variants || [];
       voucherPrice = priceInfo.voucherPrice || null;
       isXtra = true;
@@ -556,7 +603,10 @@ async function previewTrackingItem(urlParams, options = {}) {
       currentPrice = priceInfo.price;
       originalPrice = priceInfo.originalPrice || currentPrice;
       productName = priceInfo.productName;
-      if (priceInfo.imageUrl) imageUrl = priceInfo.imageUrl;
+      if (priceInfo.imageUrl) {
+        imageUrl = urlImageUrls[0] || priceInfo.imageUrl;
+        images = mergeImagesList(images, priceInfo.images, priceInfo.imageUrl);
+      }
       if (beecostStats) {
         min90dPrice = beecostStats.min90dPrice;
         median90dPrice = beecostStats.median90dPrice;
@@ -632,7 +682,8 @@ async function previewTrackingItem(urlParams, options = {}) {
     resolvedUrl,
     platform,
     variants,
-    imageUrl,
+    imageUrl: urlImageUrls[0] || imageUrl || images[0] || null,
+    images: mergeImagesList(urlImageUrls, imageUrl, images),
     voucherPrice,
     voucherPending,
     affiliateUrl,

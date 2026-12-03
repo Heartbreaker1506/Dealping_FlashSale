@@ -37,13 +37,24 @@ router.post(
 
 /**
  * POST /api/ai/tts
- * Giọng nói AI Bé Ping dùng Edge-TTS (giọng mặc định: vi-VN-HoaiMyNeural)
+ * Giọng nói AI Bé Ping: ưu tiên ElevenLabs (eleven_multilingual_v2), dự phòng Edge-TTS SSML (vi-VN-HoaiMyNeural)
  * Hỗ trợ trả JSON chứa base64/dataUrl hoặc trả thẳng file .mp3 khi format=mp3 / Accept: audio/mpeg
  */
 router.post(
   "/tts",
   asyncHandler(async (req, res) => {
-    const { text, message, voice, rate, pitch, volume, format, responseType } = req.body || {};
+    const {
+      text,
+      message,
+      voice,
+      rate,
+      pitch,
+      volume,
+      format,
+      responseType,
+      provider,
+      elevenLabsVoiceId,
+    } = req.body || {};
     const rawText = text || message || "";
 
     if (!rawText || !String(rawText).trim()) {
@@ -59,6 +70,8 @@ router.post(
       rate: rate || "default",
       pitch: pitch || "default",
       volume: volume || "default",
+      provider: provider || null,
+      elevenLabsVoiceId: elevenLabsVoiceId || null,
     });
 
     const requestedFormat = String(
@@ -75,11 +88,13 @@ router.post(
       res.setHeader("Content-Length", result.audioBuffer.length);
       res.setHeader("Content-Disposition", 'inline; filename="beping-voice.mp3"');
       res.setHeader("Cache-Control", "public, max-age=1800");
+      res.setHeader("X-TTS-Provider", result.provider || "edge-tts");
       return res.status(200).send(result.audioBuffer);
     }
 
     return res.status(200).json({
       success: true,
+      provider: result.provider,
       voice: result.voice,
       mimeType: result.mimeType,
       audioBase64: result.audioBase64,
@@ -87,6 +102,7 @@ router.post(
       byteLength: result.audioBuffer.length,
       cached: result.cached,
       data: {
+        provider: result.provider,
         voice: result.voice,
         mimeType: result.mimeType,
         audioBase64: result.audioBase64,

@@ -365,15 +365,126 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
   };
 }
 
+function normalizeShopeeImageCdnUrl(rawImg) {
+  if (!rawImg || typeof rawImg !== "string") return null;
+  const trimmed = rawImg.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9_-]+$/i.test(trimmed)) {
+    return `https://down-vn.img.susercontent.com/file/${trimmed}`;
+  }
+  return null;
+}
+
+function extractUrlHintsInline(urlStr = "") {
+  const hints = { urlImageIds: [], urlImageUrls: [], vModelId: null };
+  if (!urlStr || typeof urlStr !== "string") return hints;
+  try {
+    const parsed = new URL(urlStr.trim());
+    const rawIds = parsed.searchParams.get("image_ids") || parsed.searchParams.get("image_id") || "";
+    if (rawIds) {
+      for (const part of rawIds.split(",")) {
+        const clean = decodeURIComponent(part || "").trim();
+        if (clean && !hints.urlImageIds.includes(clean)) {
+          hints.urlImageIds.push(clean);
+          const u = normalizeShopeeImageCdnUrl(clean);
+          if (u) hints.urlImageUrls.push(u);
+        }
+      }
+    }
+    const vm = parsed.searchParams.get("vModelId") || parsed.searchParams.get("model_id") || parsed.searchParams.get("modelId");
+    if (vm && String(vm).trim()) hints.vModelId = String(vm).trim();
+  } catch {}
+  return hints;
+}
+
+function collectShopeeProductImages({ product, data, urlImageUrls = [], matchedModelImage = null }) {
+  const rawList = [];
+  for (const u of urlImageUrls) rawList.push(u);
+  if (matchedModelImage) rawList.push(matchedModelImage);
+
+  const primary = product?.imageUrl || product?.image || product?.image_url || null;
+  if (primary) rawList.push(primary);
+
+  const arraySources = [
+    product?.images,
+    product?.item?.images,
+    data?.data?.images,
+    data?.data?.item?.images,
+  ];
+  for (const arr of arraySources) {
+    if (Array.isArray(arr)) {
+      for (const img of arr) rawList.push(img);
+    }
+  }
+
+  const tierVariations = product?.tier_variations || product?.item?.tier_variations || data?.data?.item?.tier_variations || [];
+  if (Array.isArray(tierVariations)) {
+    for (const tv of tierVariations) {
+      if (Array.isArray(tv?.images)) {
+        for (const img of tv.images) rawList.push(img);
+      }
+    }
+  }
+
+  const deduped = [];
+  const seen = new Set();
+  for (const candidate of rawList) {
+    const normalized = normalizeShopeeImageCdnUrl(candidate);
+    if (!normalized) continue;
+    const key = normalized.replace(/^https?:\/\/(cf\.shopee\.vn|down-vn\.img\.susercontent\.com)\/file\//i, "");
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(normalized);
+    }
+  }
+  return deduped;
+}
+
+function resolveModelImageUrl(rawModels, tierVariations, vModelId) {
+  if (!vModelId || !Array.isArray(rawModels)) return null;
+  const target = String(vModelId).trim();
+  const matched = rawModels.find(
+    (m) => String(m?.modelid || m?.modelId || m?.id || m?.variation_id || "") === target
+  );
+  if (!matched) return null;
+
+  const direct = matched.image || matched.imageUrl || matched.image_url;
+  if (direct) return normalizeShopeeImageCdnUrl(direct);
+
+  const tierIndex = Array.isArray(matched.extinfo?.tier_index)
+    ? matched.extinfo.tier_index
+    : Array.isArray(matched.tier_index)
+    ? matched.tier_index
+    : null;
+  if (tierIndex && Array.isArray(tierVariations)) {
+    for (let i = 0; i < tierVariations.length; i++) {
+      const idx = tierIndex[i];
+      const imgs = tierVariations[i]?.images;
+      if (typeof idx === "number" && Array.isArray(imgs) && imgs[idx]) {
+        return normalizeShopeeImageCdnUrl(imgs[idx]);
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Lấy giá và thông tin sản phẩm Shopee qua AddLiveTag API
  * Timeout tối ưu 2200ms để /preview luôn hoàn thành dưới 2.5s cho nút [Soi Giá]
  */
-async function fetchCurrentPrice(itemId, shopId, url = "") {
+async function fetchCurrentPrice(itemId, shopId, url = "", urlHints = null) {
   const apiKey = process.env.ADDLIVETAG_API_KEY;
+  const parsedHints = urlHints || extractUrlHintsInline(url);
+  const urlImageUrls = Array.isArray(parsedHints?.urlImageUrls) ? parsedHints.urlImageUrls : [];
+  const vModelId = parsedHints?.vModelId || null;
 
   if (!itemId) {
-    return defaultFallback();
+    return {
+      ...defaultFallback(),
+      imageUrl: urlImageUrls[0] || null,
+      images: urlImageUrls,
+    };
   }
 
   try {
@@ -399,7 +510,37 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
       const price =
         parseFloat(product.flashSalePrice) || parseFloat(priceVal) || parseFloat(minPrice) || 0;
       const productName = name || "Sản phẩm Shopee";
-      const imageUrl = product.imageUrl || product.image || product.image_url || null;
+
+      let rawModels =
+        product.models ||
+        (product.item && product.item.models) ||
+        (data.data && data.data.item && data.data.item.models) ||
+        product.variations ||
+        [];
+
+      const tierVariations =
+        product.tier_variations ||
+        (product.item && product.item.tier_variations) ||
+        (data.data && data.data.item && data.data.item.tier_variations) ||
+        [];
+
+      const matchedModelImage = resolveModelImageUrl(rawModels, tierVariations, vModelId);
+      const images = collectShopeeProductImages({
+        product,
+        data,
+        urlImageUrls,
+        matchedModelImage,
+      });
+
+      const fallbackApiImage = normalizeShopeeImageCdnUrl(
+        product.imageUrl || product.image || product.image_url || null
+      );
+      const imageUrl =
+        urlImageUrls[0] ||
+        matchedModelImage ||
+        fallbackApiImage ||
+        images[0] ||
+        null;
 
       // Kiểm tra nếu itemId đang có giá mới trong processedVoucherCache (< 30 phút)
       // thì KHÔNG được ghi đè cột price của ShopeeProductCache
@@ -426,13 +567,6 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
         console.error("[DB Error] Lỗi khi lưu cache Shopee:", dbErr.message);
       }
 
-      let rawModels =
-        product.models ||
-        (product.item && product.item.models) ||
-        (data.data && data.data.item && data.data.item.models) ||
-        product.variations ||
-        [];
-
       const variants = rawModels
         .map((m) => {
           let p = m.price || m.original_price || m.current_price;
@@ -442,6 +576,7 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
             name: m.name || m.variation_name || m.model_name || "Mẫu",
             price: p || priceVal,
             stock: m.stock || m.normal_stock || 0,
+            imageUrl: normalizeShopeeImageCdnUrl(m.image || m.imageUrl || m.image_url || null),
           };
         })
         .filter((v) => v.name && v.price > 0);
@@ -463,6 +598,7 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
       updateCachedProductMeta(itemId, {
         productName,
         imageUrl,
+        images,
         variants: finalVariants,
         originalPrice,
       });
@@ -474,6 +610,7 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
         voucherPrice: hasFreshVoucher ? cachedVoucherPrice : null,
         productName: productName,
         imageUrl: imageUrl,
+        images,
         shopId: product.shopId || shopId || null,
         shopName: product.shopName || null,
         rating: product.rating || null,
@@ -496,18 +633,21 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
   } catch (err) {
     console.error(`[Shopee API Error] Lỗi khi lấy giá Shopee (itemId: ${itemId}):`, err.message);
 
-    // Fallback 1: Kiểm tra trong Catalog 18 sản phẩm mẫu 4.9 - 5.0 sao
+    // Fallback 1: Kiểm tra trong Catalog sản phẩm mẫu 4.9 - 5.0 sao
     const catalogMatch = findInLocalCatalog(itemId);
     if (catalogMatch) {
       const cachedVoucherPrice = getCachedVoucherPrice(itemId);
       const effectivePrice = cachedVoucherPrice || Number(catalogMatch.price) || 0;
+      const fallbackImg = urlImageUrls[0] || catalogMatch.imageUrl || null;
+      const fallbackImages = Array.from(new Set([...urlImageUrls, ...(catalogMatch.imageUrl ? [catalogMatch.imageUrl] : [])]));
       return {
         price: effectivePrice,
         currentPrice: effectivePrice,
         originalPrice: Number(catalogMatch.originalPrice) || Math.round(effectivePrice * 1.25),
         voucherPrice: cachedVoucherPrice || null,
         productName: catalogMatch.productName,
-        imageUrl: catalogMatch.imageUrl || null,
+        imageUrl: fallbackImg,
+        images: fallbackImages,
         shopId: catalogMatch.shopId || shopId || null,
         shopName: catalogMatch.shopName || null,
         rating: catalogMatch.rating || 4.95,
@@ -531,13 +671,16 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
         console.log(`[Shopee Fallback] Dùng data dự phòng cho itemId ${itemId}`);
         const dbPrice = cached ? Number(cached.price) || 0 : 0;
         const effectivePrice = cachedVoucherPrice || dbPrice;
+        const fallbackImg = urlImageUrls[0] || (cached && cached.imageUrl) || null;
+        const fallbackImages = Array.from(new Set([...urlImageUrls, ...((cached && cached.imageUrl) ? [cached.imageUrl] : [])]));
         return {
           price: effectivePrice,
           currentPrice: effectivePrice,
           originalPrice: dbPrice || effectivePrice,
           voucherPrice: cachedVoucherPrice || null,
           productName: (cached && cached.productName) || "Đang cập nhật...",
-          imageUrl: (cached && cached.imageUrl) || null,
+          imageUrl: fallbackImg,
+          images: fallbackImages,
           isXtra: Boolean(cachedVoucherPrice),
           sellerComFinal:
             cachedVoucherPrice && dbPrice > cachedVoucherPrice ? dbPrice - cachedVoucherPrice : 0,
@@ -556,13 +699,16 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
   const catalogMatch = findInLocalCatalog(itemId);
   if (catalogMatch) {
     const p = Number(catalogMatch.price) || 0;
+    const fallbackImg = urlImageUrls[0] || catalogMatch.imageUrl || null;
+    const fallbackImages = Array.from(new Set([...urlImageUrls, ...(catalogMatch.imageUrl ? [catalogMatch.imageUrl] : [])]));
     return {
       price: p,
       currentPrice: p,
       originalPrice: Number(catalogMatch.originalPrice) || Math.round(p * 1.25),
       voucherPrice: null,
       productName: catalogMatch.productName,
-      imageUrl: catalogMatch.imageUrl || null,
+      imageUrl: fallbackImg,
+      images: fallbackImages,
       isXtra: true,
       sellerComFinal: Math.round(p * (catalogMatch.commissionRate || 0.12)),
       variants: [],
@@ -572,7 +718,12 @@ async function fetchCurrentPrice(itemId, shopId, url = "") {
     };
   }
 
-  return defaultFallback();
+  const empty = defaultFallback();
+  if (urlImageUrls.length > 0) {
+    empty.imageUrl = urlImageUrls[0];
+    empty.images = urlImageUrls;
+  }
+  return empty;
 }
 
 function defaultFallback() {
@@ -583,6 +734,7 @@ function defaultFallback() {
     voucherPrice: null,
     productName: "Đang cập nhật...",
     imageUrl: null,
+    images: [],
     isXtra: false,
     sellerComFinal: 0,
     variants: [],
