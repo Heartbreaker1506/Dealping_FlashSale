@@ -159,24 +159,21 @@ export function CosmicSpaceLayer() {
       style={{ zIndex: 0 }}
       aria-hidden="true"
     >
-      {/* Desktop Landscape Nebula Cover */}
+      {/* Desktop Landscape Nebula Cover — Full Vibrancy Cyan/Violet/Pink */}
       <img
         src="/backgrounds/space-bg-desktop.jpg"
         alt=""
-        className="hidden md:block absolute inset-0 w-full h-full object-cover opacity-85"
+        className="hidden md:block absolute inset-0 w-full h-full object-cover opacity-100 brightness-110 saturate-125"
       />
 
-      {/* Mobile Portrait Nebula Cover */}
+      {/* Mobile Portrait Nebula Cover — Full Vibrancy Cyan/Violet/Pink */}
       <img
         src="/backgrounds/space-bg-mobile.jpg"
         alt=""
-        className="block md:hidden absolute inset-0 w-full h-full object-cover opacity-85"
+        className="block md:hidden absolute inset-0 w-full h-full object-cover opacity-100 brightness-110 saturate-125"
       />
 
-      {/* Subtle Deep Space Scrim for crisp UI readability */}
-      <div className="absolute inset-0 bg-[#040710]/35" />
-
-      {/* Interactive Cyan-Violet Cursor Glow */}
+      {/* Interactive Cyan-Violet-Pink Cursor Glow (no dark curtain blocking nebula) */}
       <div
         ref={glowRef}
         className="absolute inset-0 transition-opacity duration-300"

@@ -173,14 +173,21 @@ export function BePingVisor({
         />
       </div>
 
-      {/* Real-Time Cyan-Violet Audio Spectrum Waveform Strip */}
-      <div className="mt-2 flex items-center justify-center px-3 py-1 rounded-full bg-[#060911]/55 border border-white/10 backdrop-blur-md shadow-[0_0_24px_rgba(34,211,238,0.18)]">
-        <canvas
-          ref={waveCanvasRef}
-          width={210}
-          height={42}
-          className="w-[170px] sm:w-[200px] h-[36px] pointer-events-none"
-        />
+      {/* Real-Time Cyan-Violet Audio Spectrum Waveform Strip + Speaking Stop Hint */}
+      <div className="mt-2 flex flex-col items-center gap-1">
+        <div className="glass-pill-3d flex items-center justify-center gap-2 px-3.5 py-1 rounded-full">
+          <canvas
+            ref={waveCanvasRef}
+            width={210}
+            height={42}
+            className="w-[165px] sm:w-[195px] h-[34px] pointer-events-none"
+          />
+          {isSpeaking && (
+            <span className="px-2 py-0.5 rounded-full bg-rose-500/25 border border-rose-300/45 text-[9px] font-extrabold text-rose-100 whitespace-nowrap">
+              ■ Chạm để dừng
+            </span>
+          )}
+        </div>
       </div>
     </div>
   )

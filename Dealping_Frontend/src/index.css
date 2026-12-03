@@ -859,11 +859,70 @@ html {
 }
 
 .glass-surface {
-  background: rgba(17, 24, 39, 0.68);
-  backdrop-filter: blur(28px);
-  -webkit-backdrop-filter: blur(28px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.75), inset 0 1px 1px rgba(255, 255, 255, 0.12);
+  background: rgba(17, 24, 39, 0.42);
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 20px 42px -12px rgba(5, 10, 28, 0.58), inset 0 1px 1px rgba(255, 255, 255, 0.2);
+}
+
+/* Cute Luminous 3D Frosted Glassmorphism Cards (nebula bleeds cleanly through) */
+.glass-card-3d {
+  background: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(186, 230, 253, 0.10) 42%,
+    rgba(139, 92, 246, 0.14) 100%
+  );
+  backdrop-filter: blur(22px) saturate(175%);
+  -webkit-backdrop-filter: blur(22px) saturate(175%);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  box-shadow:
+    0 18px 36px -10px rgba(8, 15, 42, 0.55),
+    0 6px 0 -1px rgba(255, 255, 255, 0.08),
+    inset 0 2px 2px rgba(255, 255, 255, 0.36),
+    inset 0 -4px 10px rgba(15, 23, 42, 0.28);
+}
+
+.glass-card-3d-cyan {
+  border-color: rgba(103, 232, 249, 0.45);
+  box-shadow:
+    0 18px 38px -10px rgba(6, 182, 212, 0.32),
+    0 5px 0 -1px rgba(34, 211, 238, 0.18),
+    inset 0 2px 3px rgba(224, 242, 254, 0.42),
+    inset 0 -5px 12px rgba(8, 51, 68, 0.28);
+}
+
+.glass-card-3d-emerald {
+  border-color: rgba(110, 231, 183, 0.45);
+  box-shadow:
+    0 18px 38px -10px rgba(16, 185, 129, 0.30),
+    0 5px 0 -1px rgba(52, 211, 153, 0.18),
+    inset 0 2px 3px rgba(209, 250, 229, 0.40),
+    inset 0 -5px 12px rgba(6, 78, 59, 0.26);
+}
+
+.glass-card-3d-violet {
+  border-color: rgba(216, 180, 254, 0.48);
+  box-shadow:
+    0 18px 38px -10px rgba(168, 85, 247, 0.34),
+    0 5px 0 -1px rgba(244, 114, 182, 0.18),
+    inset 0 2px 3px rgba(250, 232, 255, 0.42),
+    inset 0 -5px 12px rgba(59, 7, 100, 0.26);
+}
+
+.glass-pill-3d {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.18) 0%,
+    rgba(30, 41, 74, 0.42) 100%
+  );
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow:
+    0 12px 28px -8px rgba(8, 12, 34, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.32);
 }
 
 /* WEB SPATIAL 3D: 3 KHUNG NẰM Ở LAYER VẬT LÝ PHÍA SAU (z-index: 10, translateZ âm) */

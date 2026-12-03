@@ -232,6 +232,7 @@ export default function App() {
         max90dPrice: prod.max90dPrice,
         cashbackAmount: prod.cashbackAmount,
         imageUrl: prod.imageUrl,
+        images: prod.images,
         affiliateUrl: prod.affiliateUrl || prod.productUrl,
         platform: prod.platform,
       },
@@ -244,6 +245,8 @@ export default function App() {
       {
         productName: prod.productName,
         imageUrl: prod.imageUrl,
+        images: prod.images,
+        galleryUrls: prod.galleryUrls,
         price: prod.price,
         buyUrl: prod.affiliateUrl || prod.productUrl,
       },

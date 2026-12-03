@@ -58,6 +58,7 @@ export interface BePingVoiceState {
   ) => void
   setPromptDisplay: (displayPrompt: string, subHintText?: string) => void
   triggerWelcomeSpeech: () => void
+  stopSpeaking: () => void
   pulseAura: (durationMs?: number) => void
 }
 
@@ -85,6 +86,11 @@ export function useBePingVoice(): BePingVoiceState {
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const analyserRafRef = useRef<number | null>(null)
   const speechSeqRef = useRef(0)
+  const isSpeakingRef = useRef(false)
+
+  useEffect(() => {
+    isSpeakingRef.current = isSpeaking
+  }, [isSpeaking])
 
   const clearEndTimer = useCallback(() => {
     if (endTimerRef.current !== null) {
@@ -108,12 +114,24 @@ export function useBePingVoice(): BePingVoiceState {
     stopWaveformLoop()
     if (audioRef.current) {
       try {
+        audioRef.current.onplay = null
+        audioRef.current.onended = null
+        audioRef.current.onerror = null
         audioRef.current.pause()
+        audioRef.current.currentTime = 0
         audioRef.current.src = ""
       } catch {}
       audioRef.current = null
     }
   }, [stopWaveformLoop])
+
+  const stopSpeaking = useCallback(() => {
+    speechSeqRef.current += 1
+    clearEndTimer()
+    stopCurrentAudio()
+    setIsSpeaking(false)
+    setSubHint("Đã tắt tiếng • Chạm Bé Ping để nghe lại")
+  }, [clearEndTimer, stopCurrentAudio])
 
   const pulseAura = useCallback(
     (durationMs = 2400) => {
@@ -294,7 +312,10 @@ export function useBePingVoice(): BePingVoiceState {
           })
         })
         .catch(() => {
-          // Visual aura continues peacefully until estimatedDuration expires — zero broken English TTS
+          if (speechSeqRef.current !== currentSeq) return
+          clearEndTimer()
+          stopWaveformLoop()
+          setIsSpeaking(false)
         })
     },
     [
@@ -319,23 +340,23 @@ export function useBePingVoice(): BePingVoiceState {
   )
 
   const triggerWelcomeSpeech = useCallback(() => {
+    if (isSpeakingRef.current || audioRef.current) {
+      stopSpeaking()
+      return
+    }
     speakWithLipSync(
       "Chào bạn! Hôm nay bạn cần tìm mua món gì? Bạn có muốn Bé Ping lọc các shop năm sao và soi giá 90 ngày giúp bạn không?",
       "Hôm nay bạn cần mua món gì?",
-      "Giọng đọc AI tiếng Việt • Sẵn sàng soi đáy 90 ngày"
+      "Đang phát giọng nói AI • Chạm lại Bé Ping để dừng"
     )
-  }, [speakWithLipSync])
+  }, [speakWithLipSync, stopSpeaking])
 
   useEffect(() => {
-    const introTimer = window.setTimeout(() => {
-      pulseAura(2200)
-    }, 400)
     return () => {
-      window.clearTimeout(introTimer)
       clearEndTimer()
       stopCurrentAudio()
     }
-  }, [clearEndTimer, pulseAura, stopCurrentAudio])
+  }, [clearEndTimer, stopCurrentAudio])
 
   return {
     isSpeaking,
@@ -345,6 +366,7 @@ export function useBePingVoice(): BePingVoiceState {
     speakWithLipSync,
     setPromptDisplay,
     triggerWelcomeSpeech,
+    stopSpeaking,
     pulseAura,
   }
 }

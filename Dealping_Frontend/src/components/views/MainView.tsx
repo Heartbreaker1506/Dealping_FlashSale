@@ -11,6 +11,7 @@ import {
 } from "../../services"
 import { BePingVisor, useBePingVoice } from "../mascot"
 import { FramelessSlotWheel } from "../slots"
+import { Cute3DFeatureIcon } from "../ui"
 import {
   buildDrumSlotOptions,
   computeSlotAnalytics,
@@ -113,6 +114,7 @@ export function MainView({
     speakWithLipSync,
     setPromptDisplay,
     triggerWelcomeSpeech,
+    stopSpeaking,
   } = useBePingVoice()
 
   useEffect(() => {
@@ -370,18 +372,21 @@ export function MainView({
               size="mobile"
             />
 
-            <p className="mt-4 text-sm font-semibold text-white text-center tracking-tight px-3 transition-all">
+            <p className="mt-3 text-sm font-bold text-white drop-shadow-[0_2px_10px_rgba(8,145,178,0.45)] text-center tracking-tight px-3 transition-all">
               {promptText}
             </p>
-            <span className="text-[11px] text-cyan-300/80 mt-1 font-medium text-center px-3">
+            <span className="text-[11px] text-cyan-200/90 mt-1 font-medium text-center px-3 drop-shadow">
               {subHint}
             </span>
 
             {onOpenAIChat && (
               <button
                 type="button"
-                onClick={onOpenAIChat}
-                className="mt-2.5 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-cyan-500/20 to-violet-500/25 hover:from-cyan-500/30 hover:to-violet-500/35 border border-cyan-400/40 text-[11px] font-bold text-cyan-200 shadow-md active:scale-95 transition cursor-pointer"
+                onClick={() => {
+                  stopSpeaking()
+                  onOpenAIChat()
+                }}
+                className="mt-2.5 glass-pill-3d px-4 py-1.5 rounded-full text-[11px] font-bold text-cyan-100 hover:brightness-110 active:scale-95 transition cursor-pointer"
               >
                 💬 Hỏi Bé Ping AI • Lọc shop 4.9–5.0⭐
               </button>
@@ -399,7 +404,7 @@ export function MainView({
                     setControlModalSlot(mappedRealSlotNum)
                   }
                 }}
-                className="mt-4 w-full glass-surface p-3 rounded-2xl border border-cyan-400/30 transition-all cursor-pointer active:scale-98"
+                className="mt-4 w-full glass-card-3d glass-card-3d-cyan p-3 rounded-[24px] transition-all cursor-pointer active:scale-98"
               >
                 <div className="flex items-center justify-between text-[11px] mb-1.5">
                   <span className="font-semibold text-cyan-300">
@@ -476,28 +481,19 @@ export function MainView({
               isPreviewLoading={activeSlotState.previewLoading}
             />
 
-            {/* 3 PILLAR BUTTONS — DIMMED 80-85% + BLUR 4PX WHILE SCROLLING SLOTS */}
+            {/* 3 PILLAR BUTTONS — CUTE 3D GLASSMORPHISM, DIMMED WHILE SCROLLING SLOTS */}
             <div
-              className={`grid grid-cols-3 gap-2 pt-0.5 transition-all duration-300 ${
+              className={`grid grid-cols-3 gap-2.5 pt-0.5 transition-all duration-300 ${
                 isWheelOpen ? "opacity-15 blur-[4px] pointer-events-none" : ""
               }`}
             >
               <button
                 type="button"
                 onClick={() => handleActivateFeature("history")}
-                className="tactile-btn glass-surface py-2.5 px-2 rounded-2xl flex flex-col items-center justify-center gap-1 border border-white/10 hover:border-cyan-400/40 cursor-pointer"
+                className="tactile-btn glass-card-3d glass-card-3d-cyan py-2.5 px-2 rounded-[22px] flex flex-col items-center justify-center gap-1.5 cursor-pointer hover:brightness-110"
               >
-                <svg
-                  className="w-4 h-4 text-cyan-400"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M3 3v18h18" />
-                  <path d="m19 9-5 5-4-4-3 3" />
-                </svg>
-                <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">
+                <Cute3DFeatureIcon kind="history" size="sm" />
+                <span className="text-[11px] font-bold text-white drop-shadow whitespace-nowrap">
                   Lịch Sử Giá
                 </span>
               </button>
@@ -505,20 +501,10 @@ export function MainView({
               <button
                 type="button"
                 onClick={() => handleActivateFeature("cashback")}
-                className="tactile-btn glass-surface py-2.5 px-2 rounded-2xl flex flex-col items-center justify-center gap-1 border border-white/10 hover:border-emerald-400/40 cursor-pointer"
+                className="tactile-btn glass-card-3d glass-card-3d-emerald py-2.5 px-2 rounded-[22px] flex flex-col items-center justify-center gap-1.5 cursor-pointer hover:brightness-110"
               >
-                <svg
-                  className="w-4 h-4 text-emerald-400"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <circle cx="12" cy="12" r="10" />
-                  <path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" />
-                  <path d="M12 18V6" />
-                </svg>
-                <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">
+                <Cute3DFeatureIcon kind="cashback" size="sm" />
+                <span className="text-[11px] font-bold text-white drop-shadow whitespace-nowrap">
                   Hoàn Tiền
                 </span>
               </button>
@@ -526,19 +512,11 @@ export function MainView({
               <button
                 type="button"
                 onClick={() => handleActivateFeature("wardrobe")}
-                className="tactile-btn glass-surface py-2.5 px-2 rounded-2xl flex flex-col items-center justify-center gap-1 border border-white/10 hover:border-violet-400/40 cursor-pointer"
+                className="tactile-btn glass-card-3d glass-card-3d-violet py-2.5 px-2 rounded-[22px] flex flex-col items-center justify-center gap-1.5 cursor-pointer hover:brightness-110"
               >
-                <svg
-                  className="w-4 h-4 text-violet-400"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z" />
-                </svg>
-                <span className="text-[11px] font-semibold text-slate-200 whitespace-nowrap">
-                  Tủ Đồ
+                <Cute3DFeatureIcon kind="wardrobe" size="sm" />
+                <span className="text-[11px] font-bold text-white drop-shadow whitespace-nowrap">
+                  Tủ Đồ AR
                 </span>
               </button>
             </div>
@@ -546,39 +524,28 @@ export function MainView({
         </div>
       ) : (
         /* ================================================================= */
-        /* 2. MÀN DESKTOP WEB: SPATIAL 3D (3 KHỐI SAU LƯNG z-10, ORB z-30)   */
+        /* 2. MÀN DESKTOP WEB: SPATIAL 3D (TRANSPARENT STAGE — NEBULA CLEAR) */
         /* ================================================================= */
-        <div className="flex-1 w-full max-w-6xl mx-auto px-4 lg:px-8 py-4 flex flex-col justify-center">
+        <div className="flex-1 w-full max-w-6xl mx-auto px-4 lg:px-8 py-3 flex flex-col justify-center">
           <div
             data-dark-surface="true"
-            className="perspective-stage relative w-full h-[calc(100vh-92px)] min-h-[560px] max-h-[680px] rounded-[36px] border border-white/10 glass-surface overflow-hidden flex items-center justify-center p-8"
+            className="perspective-stage relative w-full h-[calc(100vh-88px)] min-h-[560px] max-h-[700px] rounded-[36px] border border-white/15 bg-transparent overflow-hidden flex items-center justify-center p-8"
           >
-            {/* 3D LAYERED STAGE: 3 BEHIND MODULES (z-10, negative translateZ) + BE PING ORB (z-30) */}
+            {/* 3D LAYERED STAGE: 3 CUTE 3D GLASS MODULES (z-10) + BE PING (z-30) */}
             <div className="relative flex items-center justify-center w-full h-full">
               {/* KHUNG 1 — SAU LƯNG BÊN TRÁI (z-10): Lịch Sử Giá 90 Ngày */}
               <div
                 onClick={() => handleActivateFeature("history")}
-                className="card-behind-left cursor-pointer absolute z-10 w-80 glass-surface p-5 pr-14 rounded-3xl border border-white/10"
+                className="card-behind-left glass-card-3d glass-card-3d-cyan cursor-pointer absolute z-10 w-80 p-5 pr-14 rounded-[28px]"
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center text-cyan-400 shrink-0">
-                      <svg
-                        className="w-4 h-4"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M3 3v18h18" />
-                        <path d="m19 9-5 5-4-4-3 3" />
-                      </svg>
-                    </div>
+                  <div className="flex items-center gap-3">
+                    <Cute3DFeatureIcon kind="history" />
                     <div>
-                      <h4 className="text-xs font-bold text-white">
+                      <h4 className="text-xs font-extrabold text-white drop-shadow">
                         Lịch Sử Giá 90 Ngày
                       </h4>
-                      <p className="text-[10px] text-slate-400">
+                      <p className="text-[10px] text-cyan-100/80 font-medium">
                         Slot 0{mappedRealSlotNum} • Soi đáy & canh giá
                       </p>
                     </div>
@@ -654,27 +621,15 @@ export function MainView({
               {/* KHUNG 2 — SAU LƯNG BÊN PHẢI (z-10): Hoàn Tiền (+5%) */}
               <div
                 onClick={() => handleActivateFeature("cashback")}
-                className="card-behind-right cursor-pointer absolute z-10 w-80 glass-surface p-5 pl-14 rounded-3xl border border-white/10"
+                className="card-behind-right glass-card-3d glass-card-3d-emerald cursor-pointer absolute z-10 w-80 p-5 pl-14 rounded-[28px]"
               >
-                <div className="flex items-center gap-2.5 mb-2">
-                  <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-400 shrink-0">
-                    <svg
-                      className="w-4 h-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                    >
-                      <circle cx="12" cy="12" r="10" />
-                      <path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8" />
-                      <path d="M12 18V6" />
-                    </svg>
-                  </div>
+                <div className="flex items-center gap-3 mb-2">
+                  <Cute3DFeatureIcon kind="cashback" />
                   <div>
-                    <h4 className="text-xs font-bold text-white">
+                    <h4 className="text-xs font-extrabold text-white drop-shadow">
                       Hoàn Tiền Đa Sàn (+{analytics.cashbackRatePct}%)
                     </h4>
-                    <p className="text-[10px] text-slate-400">
+                    <p className="text-[10px] text-emerald-100/80 font-medium">
                       Trích hoa hồng trực tiếp về ví
                     </p>
                   </div>
@@ -704,25 +659,17 @@ export function MainView({
                 </div>
               </div>
 
-              {/* KHUNG 3 — SAU LƯNG PHÍA TRÊN (z-10): Tủ Đồ 3D (Sắp ra mắt) */}
+              {/* KHUNG 3 — SAU LƯNG PHÍA TRÊN (z-10): Tủ Đồ 3D AR */}
               <div
                 onClick={() => handleActivateFeature("wardrobe")}
-                className="card-behind-top cursor-pointer absolute z-10 w-80 glass-surface px-5 py-3.5 pb-9 rounded-3xl border border-white/10 flex items-center gap-3"
+                className="card-behind-top glass-card-3d glass-card-3d-violet cursor-pointer absolute z-10 w-80 px-5 py-4 pb-9 rounded-[28px] flex items-center gap-3"
               >
-                <div className="w-9 h-9 rounded-xl bg-violet-500/15 border border-violet-400/30 flex items-center justify-center text-violet-400 shrink-0 overflow-hidden">
-                  <svg
-                    className="w-4 h-4"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z" />
-                  </svg>
-                </div>
+                <Cute3DFeatureIcon kind="wardrobe" />
                 <div className="text-left min-w-0 flex-1">
-                  <h4 className="text-xs font-bold text-white">Tủ Đồ 3D AR</h4>
-                  <p className="text-[10px] text-violet-300 font-semibold truncate">
+                  <h4 className="text-xs font-extrabold text-white drop-shadow">
+                    Tủ Đồ 3D AR
+                  </h4>
+                  <p className="text-[10px] text-fuchsia-100/90 font-semibold truncate">
                     {analytics.hasProduct
                       ? "Tách nền PNG & ướm thử ngay →"
                       : "Mặc thử 3D AI qua Camera →"}
@@ -742,18 +689,21 @@ export function MainView({
                   size="desktop"
                 />
 
-                <h3 className="mt-3 text-base font-bold text-white tracking-tight bg-[#060911]/90 px-4 py-1.5 rounded-full border border-white/10 backdrop-blur-md shadow-lg max-w-xl truncate">
+                <h3 className="mt-3 text-base font-bold text-white tracking-tight glass-pill-3d px-5 py-1.5 rounded-full max-w-xl truncate">
                   {promptText}
                 </h3>
-                <span className="text-[11px] text-slate-300 mt-1 max-w-md truncate">
+                <span className="text-[11px] text-cyan-100/90 mt-1 max-w-md truncate drop-shadow">
                   {subHint}
                 </span>
 
                 {onOpenAIChat && (
                   <button
                     type="button"
-                    onClick={onOpenAIChat}
-                    className="mt-2.5 px-4 py-1.5 rounded-full bg-gradient-to-r from-cyan-500/20 to-violet-500/25 hover:from-cyan-500/30 hover:to-violet-500/35 border border-cyan-400/45 text-xs font-bold text-cyan-200 shadow-lg active:scale-95 transition cursor-pointer"
+                    onClick={() => {
+                      stopSpeaking()
+                      onOpenAIChat()
+                    }}
+                    className="mt-2.5 glass-pill-3d px-4 py-1.5 rounded-full text-xs font-bold text-cyan-100 hover:brightness-110 shadow-lg active:scale-95 transition cursor-pointer"
                   >
                     💬 Hỏi Bé Ping AI • Lọc shop 4.9–5.0⭐
                   </button>
@@ -763,7 +713,7 @@ export function MainView({
 
             {/* THANH DÁN LINK & CHỌN SLOT Ở ĐÁY KHÔNG GIAN (z-40) */}
             <div className="absolute bottom-5 z-40 w-full max-w-2xl px-4">
-              <div className="glass-surface p-2 rounded-2xl border border-white/20 flex items-center gap-2 shadow-2xl">
+              <div className="glass-card-3d glass-card-3d-cyan p-2 rounded-[24px] flex items-center gap-2 shadow-2xl">
                 <select
                   aria-label="Chọn Slot"
                   value={mappedRealSlotNum}
@@ -779,11 +729,11 @@ export function MainView({
                         : ((mappedRealSlotNum + 1) % 3)
                     selectSlotByIndex(nextIdx, false)
                   }}
-                  className="bg-slate-950/90 border border-white/15 rounded-xl px-3 py-3 text-xs font-bold text-cyan-300 focus:outline-none focus:border-cyan-400 cursor-pointer shrink-0"
+                  className="bg-slate-950/55 border border-white/20 rounded-xl px-3 py-3 text-xs font-bold text-cyan-200 focus:outline-none focus:border-cyan-400 cursor-pointer shrink-0 backdrop-blur-md"
                 >
-                  <option value={1}>Slot 01</option>
-                  <option value={2}>Slot 02</option>
-                  <option value={3}>Slot 03</option>
+                  <option value={1} className="bg-slate-900">Slot 01</option>
+                  <option value={2} className="bg-slate-900">Slot 02</option>
+                  <option value={3} className="bg-slate-900">Slot 03</option>
                 </select>
 
                 <input
@@ -806,7 +756,7 @@ export function MainView({
                     }
                   }}
                   placeholder="Dán link Shopee vào đây..."
-                  className="flex-1 min-w-0 bg-slate-950/85 border border-white/10 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-cyan-400"
+                  className="flex-1 min-w-0 bg-slate-950/45 border border-white/15 rounded-xl px-4 py-3 text-xs text-white placeholder-slate-300/75 focus:outline-none focus:border-cyan-400 backdrop-blur-md"
                 />
 
                 <button

@@ -39,6 +39,8 @@ export interface AIRecommendedProduct {
   commissionRate?: number
   cashbackAmount?: number
   imageUrl?: string
+  images?: string[]
+  galleryUrls?: string[]
   productUrl?: string
   affiliateUrl?: string
 }
@@ -64,10 +66,10 @@ interface ChatMessage {
 }
 
 const STARTER_CHIPS = [
-  "Tìm áo khoác chống nắng dưới 300k shop 4.9⭐",
-  "Gợi ý tai nghe Bluetooth chống ồn Shopee Mall",
-  "Tìm áo thun unisex mặc thử 3D AR",
-  "Săn son & mỹ phẩm chính hãng hoàn tiền cao",
+  "Tìm áo thun nam dưới 200k",
+  "Tìm áo khoác hoodie từ 200k - 500k",
+  "Tìm áo sơ mi nữ dưới 300k",
+  "Tìm quần jean form rộng dưới 500k",
 ]
 
 function getCandidateApiBases(): string[] {
@@ -77,6 +79,36 @@ function getCandidateApiBases(): string[] {
     bases.push(RENDER_API_URL)
   }
   return bases
+}
+
+/**
+ * Parses inline markdown bold markers (`**...**`) into highlighted <strong> spans
+ * and strips stray raw `*`, `#`, or backtick syntax so replies read cleanly.
+ */
+function renderCleanMessageText(rawText: string): React.ReactNode {
+  const cleaned = rawText
+    .replace(/```[\w]*\n?/g, "")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^\s*[-*]\s+/gm, "• ")
+    .replace(/\*\*\*([^*\n]+)\*\*\*/g, "**$1**")
+
+  const parts = cleaned.split(/(\*\*[^*\n]+\*\*)/g)
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-extrabold text-cyan-200">
+          {part.slice(2, -2)}
+        </strong>
+      )
+    }
+    // Strip any leftover unmatched emphasis asterisks cleanly
+    const plain = part
+      .replace(/\*([^*\n]+)\*/g, "$1")
+      .replace(/\*\*/g, "")
+      .replace(/\*/g, "")
+    return <React.Fragment key={idx}>{plain}</React.Fragment>
+  })
 }
 
 export function AIChatDrawer({
@@ -391,18 +423,30 @@ export function AIChatDrawer({
                       : "bg-white/[0.07] border border-white/10 text-slate-100 rounded-bl-sm"
                 }`}
               >
-                <p className="whitespace-pre-line">{msg.text}</p>
+                <p className="whitespace-pre-line">
+                  {renderCleanMessageText(msg.text)}
+                </p>
 
                 {msg.role === "ai" && !msg.isError && (
                   <div className="mt-1.5 flex justify-end">
                     <button
                       type="button"
-                      onClick={() => void speakReplyWithEdgeTts(msg.id, msg.text)}
+                      onClick={() => {
+                        if (speakingMsgId === msg.id) {
+                          stopAudio()
+                        } else {
+                          void speakReplyWithEdgeTts(msg.id, msg.text)
+                        }
+                      }}
                       className="text-[10px] font-semibold text-cyan-300 hover:text-cyan-200 flex items-center gap-1 cursor-pointer"
                     >
-                      <Volume2 className="w-3 h-3" />
+                      {speakingMsgId === msg.id ? (
+                        <VolumeX className="w-3 h-3 text-rose-300" />
+                      ) : (
+                        <Volume2 className="w-3 h-3" />
+                      )}
                       <span>
-                        {speakingMsgId === msg.id ? "Đang đọc..." : "Nghe giọng Bé Ping"}
+                        {speakingMsgId === msg.id ? "Dừng đọc" : "Nghe giọng Bé Ping"}
                       </span>
                     </button>
                   </div>
@@ -545,7 +589,7 @@ export function AIChatDrawer({
                 onClick={() => void sendMessageToAI(chip)}
                 className="shrink-0 text-[11px] font-semibold px-3 py-1.5 rounded-full bg-white/5 hover:bg-cyan-500/20 border border-white/15 hover:border-cyan-400/45 text-slate-200 hover:text-cyan-200 active:scale-95 transition cursor-pointer disabled:opacity-50"
               >
-                {chip}
+                {chip.replace(/[*#`]/g, "")}
               </button>
             ))}
           </div>

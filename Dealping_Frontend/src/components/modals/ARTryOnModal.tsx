@@ -3,6 +3,8 @@ import {
   Camera,
   Download,
   ImagePlus,
+  Link2,
+  Plus,
   RefreshCw,
   RotateCcw,
   ShoppingBag,
@@ -14,15 +16,18 @@ import {
   ArCutoutStage,
   CutoutRecord,
   cutProductImageWithCache,
+  getProxiedImageUrl,
+  handleImageErrorWithProxy,
   listCachedCutouts,
   preloadBackgroundRemoval,
+  pricingService,
 } from "../../services"
-import { pricingService } from "../../services"
 
 export interface ARTryOnProduct {
   productName: string
   imageUrl?: string | null
   images?: string[]
+  galleryUrls?: string[]
   price?: number
   buyUrl?: string | null
 }
@@ -36,11 +41,23 @@ interface ARTryOnModalProps {
 
 interface PoseSmoothingState {
   hasPose: boolean
+  hasHips: boolean
   cx: number
   cy: number
-  width: number
-  height: number
+  widthPx: number
+  heightPx: number
   angle: number
+  ls?: [number, number]
+  rs?: [number, number]
+  lh?: [number, number]
+  rh?: [number, number]
+}
+
+interface QuickGarmentOption {
+  cacheKey: string
+  imageUrl: string
+  productName: string
+  isCustomSingle?: boolean
 }
 
 const DEFAULT_DEMO_GARMENT =
@@ -74,6 +91,85 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t
 }
 
+/**
+ * Shared torso fit solver from MediaPipe Pose landmarks [11, 12] (shoulders) & [23, 24] (hips).
+ * Works identically for live webcam frames (VIDEO) and uploaded portrait photos (IMAGE).
+ */
+function computeTorsoPoseFromLandmarks(
+  lm: Array<{ x: number; y: number; visibility?: number }>,
+  mapLandmark: (lmX: number, lmY: number) => [number, number],
+  w: number,
+  h: number,
+  prev?: PoseSmoothingState
+): PoseSmoothingState | null {
+  if (!lm || !lm[11] || !lm[12]) return null
+
+  const ls = mapLandmark(lm[11].x, lm[11].y)
+  const rs = mapLandmark(lm[12].x, lm[12].y)
+  const hasHips = Boolean(
+    lm[23] &&
+      lm[24] &&
+      (lm[23].visibility ?? 0.5) > 0.28 &&
+      (lm[24].visibility ?? 0.5) > 0.28
+  )
+  const lh = lm[23] ? mapLandmark(lm[23].x, lm[23].y) : undefined
+  const rh = lm[24] ? mapLandmark(lm[24].x, lm[24].y) : undefined
+
+  const lsPx: [number, number] = [ls[0] * w, ls[1] * h]
+  const rsPx: [number, number] = [rs[0] * w, rs[1] * h]
+  const shoulderMidX = (ls[0] + rs[0]) / 2
+  const shoulderMidY = (ls[1] + rs[1]) / 2
+
+  const dxPx = lsPx[0] - rsPx[0]
+  const dyPx = lsPx[1] - rsPx[1]
+  const shoulderSpanPx = Math.hypot(dxPx, dyPx)
+
+  let angle = Math.atan2(dyPx, dxPx)
+  if (Math.abs(angle) > Math.PI / 2) {
+    angle = angle > 0 ? angle - Math.PI : angle + Math.PI
+  }
+
+  let targetWidthPx = Math.min(w * 0.96, Math.max(110, shoulderSpanPx * 1.72))
+  let targetHeightPx = targetWidthPx * 1.24
+  let targetCx = shoulderMidX
+  let targetCy = shoulderMidY + (targetHeightPx * 0.4) / h
+
+  if (hasHips && lh && rh) {
+    const hipMidX = (lh[0] + rh[0]) / 2
+    const hipMidY = (lh[1] + rh[1]) / 2
+    const hipSpanPx = Math.hypot((lh[0] - rh[0]) * w, (lh[1] - rh[1]) * h)
+    const torsoLenPx = Math.hypot(
+      (hipMidX - shoulderMidX) * w,
+      (hipMidY - shoulderMidY) * h
+    )
+    targetWidthPx = Math.min(
+      w * 0.96,
+      Math.max(shoulderSpanPx * 1.72, hipSpanPx * 1.85, torsoLenPx * 0.72)
+    )
+    targetHeightPx = Math.min(
+      h * 0.92,
+      Math.max(shoulderSpanPx * 1.35, torsoLenPx * 1.26)
+    )
+    targetCx = lerp(shoulderMidX, hipMidX, 0.45)
+    targetCy = lerp(shoulderMidY, hipMidY, 0.47)
+  }
+
+  const smooth = Boolean(prev?.hasPose)
+  return {
+    hasPose: true,
+    hasHips,
+    cx: smooth && prev ? lerp(prev.cx, targetCx, 0.3) : targetCx,
+    cy: smooth && prev ? lerp(prev.cy, targetCy, 0.3) : targetCy,
+    widthPx: smooth && prev ? lerp(prev.widthPx, targetWidthPx, 0.28) : targetWidthPx,
+    heightPx: smooth && prev ? lerp(prev.heightPx, targetHeightPx, 0.28) : targetHeightPx,
+    angle: smooth && prev ? lerp(prev.angle, angle, 0.26) : angle,
+    ls,
+    rs,
+    lh: hasHips ? lh : undefined,
+    rh: hasHips ? rh : undefined,
+  }
+}
+
 export function ARTryOnModal({
   isOpen,
   onClose,
@@ -91,10 +187,11 @@ export function ARTryOnModal({
   const portraitImgRef = useRef<HTMLImageElement | null>(null)
   const poseStateRef = useRef<PoseSmoothingState>({
     hasPose: false,
+    hasHips: false,
     cx: 0.5,
-    cy: 0.44,
-    width: 0.5,
-    height: 0.5,
+    cy: 0.46,
+    widthPx: 270,
+    heightPx: 320,
     angle: 0,
   })
 
@@ -107,6 +204,12 @@ export function ARTryOnModal({
   const [cutoutError, setCutoutError] = useState<string | null>(null)
   const [fromCache, setFromCache] = useState<boolean>(false)
   const [wardrobeList, setWardrobeList] = useState<CutoutRecord[]>([])
+  const [customSingleGarments, setCustomSingleGarments] = useState<
+    QuickGarmentOption[]
+  >([])
+  const [showUrlPasteInput, setShowUrlPasteInput] = useState<boolean>(false)
+  const [pastedGarmentUrl, setPastedGarmentUrl] = useState<string>("")
+  const [showSkeletonOverlay, setShowSkeletonOverlay] = useState<boolean>(true)
 
   const [activeProductTitle, setActiveProductTitle] = useState<string>(
     "Áo Thun Mẫu Demo AR"
@@ -121,6 +224,7 @@ export function ARTryOnModal({
     "idle" | "loading-model" | "ready" | "error"
   >("idle")
   const [poseLocked, setPoseLocked] = useState<boolean>(false)
+  const [hipsLocked, setHipsLocked] = useState<boolean>(false)
   const [portraitUrl, setPortraitUrl] = useState<string>("")
 
   // Manual fine-tuning controls for exact fitting
@@ -252,17 +356,74 @@ export function ARTryOnModal({
     img.src = cutoutUrl
   }, [cutoutUrl])
 
-  // Load uploaded portrait image if present
+  // Load uploaded portrait image and auto-detect Shoulders & Hips via pose_landmarker_lite.task
   useEffect(() => {
     if (!portraitUrl) {
       portraitImgRef.current = null
       return
     }
+    let cancelled = false
     const img = new Image()
-    img.onload = () => {
+    img.onload = async () => {
+      if (cancelled) return
       portraitImgRef.current = img
+
+      const canvas = canvasRef.current
+      const w = canvas?.width || 540
+      const h = canvas?.height || 720
+      const scale = Math.max(w / img.width, h / img.height)
+      const camOffsetX = (w - img.width * scale) / 2
+      const camOffsetY = (h - img.height * scale) / 2
+
+      setPoseStatus("loading-model")
+      try {
+        const { FilesetResolver, PoseLandmarker } = await import(
+          "@mediapipe/tasks-vision"
+        )
+        const vision = await FilesetResolver.forVisionTasks("/mediapipe-wasm")
+        const imgLandmarker = await PoseLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: "/mediapipe-models/pose_landmarker_lite.task",
+            delegate: "CPU",
+          },
+          runningMode: "IMAGE",
+          numPoses: 1,
+          minPoseDetectionConfidence: 0.4,
+        })
+        if (!cancelled) {
+          const res = imgLandmarker.detect(img)
+          const lm = res?.landmarks?.[0]
+          const nextPose = lm
+            ? computeTorsoPoseFromLandmarks(
+                lm,
+                (lmX, lmY) => [
+                  (camOffsetX + lmX * img.width * scale) / w,
+                  (camOffsetY + lmY * img.height * scale) / h,
+                ],
+                w,
+                h
+              )
+            : null
+          if (nextPose) {
+            poseStateRef.current = nextPose
+            setPoseLocked(true)
+            setHipsLocked(nextPose.hasHips)
+          } else {
+            poseStateRef.current.hasPose = false
+            setPoseLocked(false)
+            setHipsLocked(false)
+          }
+        }
+        imgLandmarker.close()
+        if (!cancelled) setPoseStatus("ready")
+      } catch {
+        if (!cancelled) setPoseStatus("error")
+      }
     }
     img.src = portraitUrl
+    return () => {
+      cancelled = true
+    }
   }, [portraitUrl])
 
   const stopCameraAndLandmarker = useCallback(() => {
@@ -287,6 +448,7 @@ export function ARTryOnModal({
     }
     setCameraActive(false)
     setPoseLocked(false)
+    setHipsLocked(false)
     setPoseStatus("idle")
   }, [])
 
@@ -307,27 +469,50 @@ export function ARTryOnModal({
         "@mediapipe/tasks-vision"
       )
       const vision = await FilesetResolver.forVisionTasks("/mediapipe-wasm")
+      const localModelPath = "/mediapipe-models/pose_landmarker_lite.task"
 
       try {
         landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
           baseOptions: {
-            modelAssetPath:
-              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+            modelAssetPath: localModelPath,
             delegate: "GPU",
           },
           runningMode: "VIDEO",
           numPoses: 1,
+          minPoseDetectionConfidence: 0.45,
+          minPosePresenceConfidence: 0.45,
+          minTrackingConfidence: 0.45,
         })
       } catch {
-        landmarkerRef.current = await PoseLandmarker.createFromOptions(vision, {
-          baseOptions: {
-            modelAssetPath:
-              "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
-            delegate: "CPU",
-          },
-          runningMode: "VIDEO",
-          numPoses: 1,
-        })
+        try {
+          landmarkerRef.current = await PoseLandmarker.createFromOptions(
+            vision,
+            {
+              baseOptions: {
+                modelAssetPath: localModelPath,
+                delegate: "CPU",
+              },
+              runningMode: "VIDEO",
+              numPoses: 1,
+              minPoseDetectionConfidence: 0.45,
+              minPosePresenceConfidence: 0.45,
+              minTrackingConfidence: 0.45,
+            }
+          )
+        } catch {
+          landmarkerRef.current = await PoseLandmarker.createFromOptions(
+            vision,
+            {
+              baseOptions: {
+                modelAssetPath:
+                  "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+                delegate: "CPU",
+              },
+              runningMode: "VIDEO",
+              numPoses: 1,
+            }
+          )
+        }
       }
 
       setPoseStatus("ready")
@@ -378,7 +563,16 @@ export function ARTryOnModal({
     [facingMode, initPoseLandmarker, stopCameraAndLandmarker]
   )
 
-  // 60FPS render loop combining Camera / Portrait / Cosmic Stage + Pose-tracked Garment
+  // Auto-start camera when opening Tủ Đồ AR so shoulder+hip tracking engages immediately
+  useEffect(() => {
+    if (!isOpen || cameraActive || portraitUrl) return
+    const timer = window.setTimeout(() => {
+      void startCamera("user")
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [isOpen])
+
+  // 60FPS render loop combining Camera / Portrait / Cosmic Stage + Shoulder-Hip Auto-Fit Garment
   useEffect(() => {
     if (!isOpen) return
 
@@ -406,77 +600,53 @@ export function ARTryOnModal({
       const isFrontCam = facingMode === "user"
 
       if (cameraActive && video && video.readyState >= 2) {
-        ctx.save()
-        if (isFrontCam) {
-          ctx.translate(w, 0)
-          ctx.scale(-1, 1)
-        }
-        // Cover-fit video into canvas
         const vw = video.videoWidth || w
         const vh = video.videoHeight || h
         const scale = Math.max(w / vw, h / vh)
         const dw = vw * scale
         const dh = vh * scale
-        ctx.drawImage(video, (w - dw) / 2, (h - dh) / 2, dw, dh)
+        const camOffsetX = (w - dw) / 2
+        const camOffsetY = (h - dh) / 2
+
+        ctx.save()
+        if (isFrontCam) {
+          ctx.translate(w, 0)
+          ctx.scale(-1, 1)
+        }
+        ctx.drawImage(video, camOffsetX, camOffsetY, dw, dh)
         ctx.restore()
 
-        // Detect body landmarks cleanly at ~20-30fps to save battery while rendering 60FPS
+        // Map raw MediaPipe normalized landmark (0..1 of vw/vh) cleanly to exact canvas pixels
+        const mapLandmark = (lmX: number, lmY: number): [number, number] => {
+          const rx = (isFrontCam ? 1 - lmX : lmX) * vw
+          const ry = lmY * vh
+          return [(camOffsetX + rx * scale) / w, (camOffsetY + ry * scale) / h]
+        }
+
         const now = performance.now()
-        if (landmarkerRef.current && now - lastPoseTs > 32) {
+        if (landmarkerRef.current && now - lastPoseTs > 28) {
           lastPoseTs = now
           try {
             const res = landmarkerRef.current.detectForVideo(video, now)
             const lm = res?.landmarks?.[0]
-            if (lm && lm[11] && lm[12]) {
-              const lShoulder = lm[11]
-              const rShoulder = lm[12]
-              const lHip = lm[23]
-              const rHip = lm[24]
-
-              const mirrorX = (nx: number) => (isFrontCam ? 1 - nx : nx)
-              const lsx = mirrorX(lShoulder.x)
-              const lsy = lShoulder.y
-              const rsx = mirrorX(rShoulder.x)
-              const rsy = rShoulder.y
-
-              const shoulderMidX = (lsx + rsx) / 2
-              const shoulderMidY = (lsy + rsy) / 2
-              const dx = lsx - rsx
-              const dy = lsy - rsy
-              const shoulderSpan = Math.hypot(dx, dy)
-
-              let torsoH = shoulderSpan * 1.45
-              if (lHip && rHip && (lHip.visibility ?? 1) > 0.35) {
-                const hipMidY = (lHip.y + rHip.y) / 2
-                torsoH = Math.max(shoulderSpan * 1.1, (hipMidY - shoulderMidY) * 1.18)
-              }
-
-              // Normalize orientation across swapped left/right mirror coordinates
-              let angle = Math.atan2(lsy - rsy, lsx - rsx)
-              if (Math.abs(angle) > Math.PI / 2) {
-                angle = angle > 0 ? angle - Math.PI : angle + Math.PI
-              }
-
-              const targetW = Math.min(0.95, Math.max(0.24, shoulderSpan * 1.85))
-              const targetH = Math.min(0.95, Math.max(0.28, torsoH))
-              const targetCx = shoulderMidX
-              const targetCy = shoulderMidY + targetH * 0.36
-
-              const prev = poseStateRef.current
-              poseStateRef.current = {
-                hasPose: true,
-                cx: prev.hasPose ? lerp(prev.cx, targetCx, 0.28) : targetCx,
-                cy: prev.hasPose ? lerp(prev.cy, targetCy, 0.28) : targetCy,
-                width: prev.hasPose ? lerp(prev.width, targetW, 0.25) : targetW,
-                height: prev.hasPose
-                  ? lerp(prev.height, targetH, 0.25)
-                  : targetH,
-                angle: prev.hasPose ? lerp(prev.angle, angle, 0.25) : angle,
-              }
+            const nextPose = lm
+              ? computeTorsoPoseFromLandmarks(
+                  lm,
+                  mapLandmark,
+                  w,
+                  h,
+                  poseStateRef.current
+                )
+              : null
+            if (nextPose) {
+              poseStateRef.current = nextPose
               setPoseLocked(true)
+              setHipsLocked(nextPose.hasHips)
             } else {
               poseStateRef.current.hasPose = false
+              poseStateRef.current.hasHips = false
               setPoseLocked(false)
+              setHipsLocked(false)
             }
           } catch {
             // Keep smooth previous frame if detector hiccups
@@ -497,7 +667,6 @@ export function ARTryOnModal({
         ctx.fillStyle = grad
         ctx.fillRect(0, 0, w, h)
 
-        // Subtle holographic grid + torso guide silhouette
         ctx.strokeStyle = "rgba(34, 211, 238, 0.14)"
         ctx.lineWidth = 1
         for (let gx = 40; gx < w; gx += 40) {
@@ -513,8 +682,7 @@ export function ARTryOnModal({
           ctx.stroke()
         }
 
-        // Subtle mannequin bust silhouette
-        ctx.fillStyle = "rgba(148, 163, 184, 0.12)"
+        ctx.fillStyle = "rgba(148, 163, 184, 0.14)"
         ctx.beginPath()
         ctx.arc(w / 2, h * 0.2, 34, 0, Math.PI * 2)
         ctx.fill()
@@ -527,22 +695,60 @@ export function ARTryOnModal({
         ctx.fill()
       }
 
-      // Draw transparent garment PNG over detected torso or manual studio coordinates
+      // Optional glowing skeletal joint dots on detected Shoulders & Hips (Camera or Portrait Photo)
+      const pose = poseStateRef.current
+      const isPoseBodyActive = cameraActive || Boolean(portraitImgRef.current)
+      if (showSkeletonOverlay && isPoseBodyActive && pose.hasPose) {
+        const pts = [pose.ls, pose.rs, pose.lh, pose.rh].filter(
+          Boolean
+        ) as Array<[number, number]>
+        ctx.save()
+        if (pose.ls && pose.rs) {
+          ctx.strokeStyle = "rgba(34, 211, 238, 0.65)"
+          ctx.lineWidth = 2
+          ctx.setLineDash([5, 5])
+          ctx.beginPath()
+          ctx.moveTo(pose.ls[0] * w, pose.ls[1] * h)
+          ctx.lineTo(pose.rs[0] * w, pose.rs[1] * h)
+          if (pose.lh && pose.rh) {
+            ctx.lineTo(pose.rh[0] * w, pose.rh[1] * h)
+            ctx.lineTo(pose.lh[0] * w, pose.lh[1] * h)
+            ctx.closePath()
+          }
+          ctx.stroke()
+          ctx.setLineDash([])
+        }
+        for (const [nx, ny] of pts) {
+          ctx.fillStyle = "#22D3EE"
+          ctx.shadowColor = "rgba(34, 211, 238, 0.9)"
+          ctx.shadowBlur = 10
+          ctx.beginPath()
+          ctx.arc(nx * w, ny * h, 5.5, 0, Math.PI * 2)
+          ctx.fill()
+        }
+        ctx.restore()
+      }
+
+      // Draw transparent garment PNG auto-fitted to shoulder + hip torso box
       const gImg = garmentImgRef.current
       if (gImg && gImg.width > 0 && gImg.height > 0) {
-        const pose = poseStateRef.current
-        const baseCx = (pose.hasPose && cameraActive ? pose.cx : 0.5) * w
-        const baseCy = (pose.hasPose && cameraActive ? pose.cy : 0.48) * h
-        const baseW = (pose.hasPose && cameraActive ? pose.width : 0.54) * w
+        const useTrackedPose = pose.hasPose && isPoseBodyActive
+        const baseCx = (useTrackedPose ? pose.cx : 0.5) * w
+        const baseCy = (useTrackedPose ? pose.cy : 0.48) * h
+        const baseW = useTrackedPose ? pose.widthPx : w * 0.54
 
-        const aspect = gImg.height / gImg.width
+        const naturalH = baseW * (gImg.height / gImg.width)
+        const fittedH =
+          useTrackedPose && pose.hasHips
+            ? lerp(naturalH, pose.heightPx, 0.62)
+            : naturalH
+
         const drawW = baseW * userScale
-        const drawH = drawW * aspect
+        const drawH = fittedH * userScale
         const drawX = baseCx + offsetX * (w * 0.4)
         const drawY = baseCy + offsetY * (h * 0.4)
         const angleRad =
-          (pose.hasPose && cameraActive ? pose.angle : 0) +
-          (rotationDeg * Math.PI) / 180
+          (useTrackedPose ? pose.angle : 0) + (rotationDeg * Math.PI) / 180
 
         ctx.save()
         ctx.globalAlpha = Math.max(0.2, Math.min(1, opacityPct / 100))
@@ -569,6 +775,7 @@ export function ARTryOnModal({
     isOpen,
     cameraActive,
     facingMode,
+    showSkeletonOverlay,
     userScale,
     offsetX,
     offsetY,
@@ -616,12 +823,81 @@ export function ARTryOnModal({
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result === "string") {
+        const title = file.name.replace(/\.[^.]+$/, "") || "Áo đơn tự tải lên"
+        const item: QuickGarmentOption = {
+          cacheKey: `custom-${Date.now()}`,
+          imageUrl: reader.result,
+          productName: title,
+          isCustomSingle: true,
+        }
+        setCustomSingleGarments((prev) => [item, ...prev.slice(0, 7)])
         setActiveImageUrl(reader.result)
-        setActiveProductTitle(file.name.replace(/\.[^.]+$/, "") || "Đồ tự tải lên")
+        setActiveProductTitle(title)
       }
     }
     reader.readAsDataURL(file)
   }
+
+  const handleAddSingleImageUrl = (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = pastedGarmentUrl.trim()
+    if (!clean.startsWith("http")) return
+    const item: QuickGarmentOption = {
+      cacheKey: clean,
+      imageUrl: clean,
+      productName: "Ảnh áo đơn vừa thêm",
+      isCustomSingle: true,
+    }
+    setCustomSingleGarments((prev) => [
+      item,
+      ...prev.filter((g) => g.imageUrl !== clean).slice(0, 7),
+    ])
+    setActiveImageUrl(clean)
+    setActiveProductTitle("Ảnh áo đơn vừa thêm")
+    setPastedGarmentUrl("")
+    setShowUrlPasteInput(false)
+  }
+
+  // Merge product main photo + galleryUrls + uploaded single-shirt photos + IndexedDB wardrobe cache
+  const quickSelectableGarments: QuickGarmentOption[] = React.useMemo(() => {
+    const seen = new Set<string>()
+    const merged: QuickGarmentOption[] = []
+
+    const pushUnique = (opt: QuickGarmentOption) => {
+      const key = (opt.imageUrl || "").trim()
+      if (!key || seen.has(key)) return
+      seen.add(key)
+      merged.push(opt)
+    }
+
+    if (product?.imageUrl) {
+      pushUnique({
+        cacheKey: product.imageUrl,
+        imageUrl: product.imageUrl,
+        productName: product.productName || "Ảnh chính sản phẩm",
+      })
+    }
+    const combinedGallery = [
+      ...(Array.isArray(product?.images) ? product.images : []),
+      ...(Array.isArray(product?.galleryUrls) ? product.galleryUrls : []),
+    ]
+    combinedGallery.forEach((url, idx) => {
+      pushUnique({
+        cacheKey: url,
+        imageUrl: url,
+        productName: `Ảnh SP #${idx + 1}`,
+      })
+    })
+    customSingleGarments.forEach(pushUnique)
+    wardrobeList.slice(0, 10).forEach((item) =>
+      pushUnique({
+        cacheKey: item.cacheKey,
+        imageUrl: item.imageUrl,
+        productName: item.productName,
+      })
+    )
+    return merged
+  }, [product, customSingleGarments, wardrobeList])
 
   if (!isOpen) return null
 
@@ -688,30 +964,47 @@ export function ARTryOnModal({
                       : "bg-slate-900/75 border-white/15 text-slate-300"
                   }`}
                 >
-                  {cameraActive
+                  {cameraActive || portraitUrl
                     ? poseStatus === "loading-model"
-                      ? "⏳ Đang nạp AI Khóa Vai 3D..."
+                      ? "⏳ Đang nạp pose_landmarker_lite..."
                       : poseLocked
-                        ? "🟢 Đã khóa khung vai 3D"
-                        : "📷 Đưa nửa thân trên vào khung"
-                    : portraitUrl
-                      ? "🖼️ Chế độ Ảnh Chân Dung"
-                      : "✨ Studio 3D (Bật Camera hoặc Tải ảnh)"}
+                        ? hipsLocked
+                          ? "🟢 Đã khóa Vai + Hông 3D"
+                          : "🟢 Đã khóa Khung Vai 3D"
+                        : portraitUrl
+                          ? "🖼️ Đã tải ảnh (chỉnh nhẹ nếu bị che vai)"
+                          : "📷 Đưa người vào khung để tự khớp áo"
+                    : "✨ Studio 3D (Đang bật Camera hoặc Tải ảnh)"}
                 </span>
 
-                {cameraActive && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextMode =
-                        facingMode === "user" ? "environment" : "user"
-                      setFacingMode(nextMode)
-                      void startCamera(nextMode)
-                    }}
-                    className="pointer-events-auto px-2.5 py-1 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/20 text-[10px] font-bold text-white flex items-center gap-1 cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" /> Đổi Cam
-                  </button>
+                {(cameraActive || portraitUrl) && (
+                  <div className="pointer-events-auto flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowSkeletonOverlay((v) => !v)}
+                      className={`px-2 py-1 rounded-full border text-[10px] font-bold cursor-pointer ${
+                        showSkeletonOverlay
+                          ? "bg-cyan-500/25 border-cyan-400/50 text-cyan-100"
+                          : "bg-slate-950/75 border-white/20 text-slate-300"
+                      }`}
+                    >
+                      {showSkeletonOverlay ? "Khớp xương ON" : "Khớp xương OFF"}
+                    </button>
+                    {cameraActive && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMode =
+                            facingMode === "user" ? "environment" : "user"
+                          setFacingMode(nextMode)
+                          void startCamera(nextMode)
+                        }}
+                        className="px-2.5 py-1 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/20 text-[10px] font-bold text-white flex items-center gap-1 cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" /> Đổi Cam
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -792,9 +1085,110 @@ export function ARTryOnModal({
             />
           </div>
 
-          {/* RIGHT: Cutout Status, Fitting Sliders, Cache Strip & Buy CTA */}
+          {/* RIGHT: Quick 1-Tap Switcher (TOP), Cutout Status, Fit Adjustments & Buy CTA */}
           <div className="lg:col-span-5 flex flex-col justify-between gap-3">
             <div className="space-y-3">
+              {/* Quick 1-Tap Garment Switcher + Upload/Paste Single Shirt */}
+              <div className="p-3 rounded-2xl bg-white/5 border border-cyan-400/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-cyan-200">
+                    Đổi nhanh ảnh áo đơn (1 chạm)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowUrlPasteInput((v) => !v)}
+                      className="px-2 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/35 text-[10px] font-bold text-cyan-200 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Link2 className="w-3 h-3" /> Dán link ảnh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => garmentFileInputRef.current?.click()}
+                      className="px-2 py-1 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-[10px] font-bold text-violet-200 flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" /> Nạp áo đơn
+                    </button>
+                  </div>
+                </div>
+
+                {showUrlPasteInput && (
+                  <form
+                    onSubmit={handleAddSingleImageUrl}
+                    className="flex items-center gap-1.5 pt-0.5"
+                  >
+                    <input
+                      type="url"
+                      value={pastedGarmentUrl}
+                      onChange={(e) => setPastedGarmentUrl(e.target.value)}
+                      placeholder="Dán URL ảnh 1 chiếc áo (tránh ảnh nhiều người)..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-slate-900 border border-white/15 text-[11px] text-white placeholder:text-slate-500 outline-none focus:border-cyan-400"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1.5 rounded-lg bg-cyan-400 text-slate-950 font-extrabold text-[10px] cursor-pointer shrink-0"
+                    >
+                      Thử ngay
+                    </button>
+                  </form>
+                )}
+
+                <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                  {quickSelectableGarments.map((item) => {
+                    const isSelected = item.imageUrl === activeImageUrl
+                    const thumbSrc =
+                      item.imageUrl.startsWith("data:") ||
+                      item.imageUrl.startsWith("blob:")
+                        ? item.imageUrl
+                        : getProxiedImageUrl(item.imageUrl)
+                    return (
+                      <button
+                        key={item.cacheKey}
+                        type="button"
+                        onClick={() => {
+                          setActiveImageUrl(item.imageUrl)
+                          setActiveProductTitle(item.productName)
+                        }}
+                        title={item.productName}
+                        className={`group flex flex-col items-center gap-1 p-1 rounded-xl border shrink-0 w-16 transition cursor-pointer ${
+                          isSelected
+                            ? "bg-cyan-400/20 border-cyan-400 shadow-[0_0_14px_rgba(34,211,238,0.35)]"
+                            : "bg-slate-900/75 border-white/10 hover:border-white/30"
+                        }`}
+                      >
+                        <div className="w-12 h-11 rounded-lg bg-slate-800/90 overflow-hidden flex items-center justify-center">
+                          <img
+                            src={thumbSrc}
+                            alt={item.productName}
+                            className="w-full h-full object-cover"
+                            onError={(e) =>
+                              handleImageErrorWithProxy(
+                                e.currentTarget,
+                                item.imageUrl
+                              )
+                            }
+                          />
+                        </div>
+                        <span className="text-[9px] font-semibold text-slate-200 w-full truncate text-center">
+                          {item.productName}
+                        </span>
+                      </button>
+                    )
+                  })}
+
+                  {/* Quick Upload Tile right inside thumbnail bar */}
+                  <button
+                    type="button"
+                    onClick={() => garmentFileInputRef.current?.click()}
+                    className="flex flex-col items-center justify-center gap-1 p-1 rounded-xl border border-dashed border-violet-400/45 bg-violet-500/10 hover:bg-violet-500/20 text-violet-200 shrink-0 w-16 h-[70px] transition cursor-pointer"
+                    title="Tải ảnh áo đơn từ máy"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span className="text-[9px] font-bold">Thêm ảnh</span>
+                  </button>
+                </div>
+              </div>
+
               {/* Garment Cutout Preview Box */}
               <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
                 <div className="flex items-center justify-between gap-2 mb-2">
@@ -884,7 +1278,7 @@ export function ARTryOnModal({
               <div className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-slate-200">
-                    Tinh chỉnh form áo 3D
+                    Tinh chỉnh form áo 3D (tự khớp vai–hông)
                   </span>
                   <button
                     type="button"
@@ -969,38 +1363,6 @@ export function ARTryOnModal({
                   </label>
                 </div>
               </div>
-
-              {/* IndexedDB Cached Wardrobe Strip */}
-              {wardrobeList.length > 0 && (
-                <div className="p-3 rounded-2xl bg-white/5 border border-white/10">
-                  <span className="text-[11px] font-bold text-slate-200 block mb-2">
-                    Tủ Đồ Đã Tách Nền (IndexedDB Cache)
-                  </span>
-                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                    {wardrobeList.slice(0, 8).map((item) => {
-                      const isSelected = item.imageUrl === activeImageUrl
-                      return (
-                        <button
-                          key={item.cacheKey}
-                          type="button"
-                          onClick={() => {
-                            setActiveImageUrl(item.imageUrl)
-                            setActiveProductTitle(item.productName)
-                          }}
-                          title={item.productName}
-                          className={`px-2.5 py-1.5 rounded-xl border text-[10px] font-semibold shrink-0 max-w-[140px] truncate transition cursor-pointer ${
-                            isSelected
-                              ? "bg-cyan-400/20 border-cyan-400 text-cyan-200"
-                              : "bg-slate-900/80 border-white/10 text-slate-300 hover:border-white/30"
-                          }`}
-                        >
-                          {item.productName}
-                        </button>
-                      )
-                    })}
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Footer Buy Now CTA */}
