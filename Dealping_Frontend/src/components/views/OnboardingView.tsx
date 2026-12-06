@@ -23,8 +23,8 @@ export function OnboardingView({
         <div className="flex-1 apple-sheet rounded-t-[36px]" />
       </div>
 
-      {/* Soft overlay */}
-      <div className="absolute inset-0 bg-slate-900/35 dark:bg-[#0B0F17]/75 backdrop-blur-md" />
+      {/* Soft translucent cosmic overlay */}
+      <div className="absolute inset-0 bg-[#050814]/35 backdrop-blur-sm" />
 
       {/* iOS-style notification permission dialog */}
       <div className="absolute inset-0 flex items-center justify-center px-8 z-10">

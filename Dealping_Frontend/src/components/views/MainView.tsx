@@ -536,7 +536,7 @@ export function MainView({
               {/* KHUNG 1 — SAU LƯNG BÊN TRÁI (z-10): Lịch Sử Giá 90 Ngày */}
               <div
                 onClick={() => handleActivateFeature("history")}
-                className="card-behind-left glass-card-3d glass-card-3d-cyan cursor-pointer absolute z-10 w-80 p-5 pr-14 rounded-[28px]"
+                className="card-behind-left glass-card-3d glass-card-3d-cyan cursor-pointer absolute z-10 w-[290px] p-5 rounded-[28px]"
               >
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-3">
@@ -621,7 +621,7 @@ export function MainView({
               {/* KHUNG 2 — SAU LƯNG BÊN PHẢI (z-10): Hoàn Tiền (+5%) */}
               <div
                 onClick={() => handleActivateFeature("cashback")}
-                className="card-behind-right glass-card-3d glass-card-3d-emerald cursor-pointer absolute z-10 w-80 p-5 pl-14 rounded-[28px]"
+                className="card-behind-right glass-card-3d glass-card-3d-emerald cursor-pointer absolute z-10 w-[290px] p-5 rounded-[28px]"
               >
                 <div className="flex items-center gap-3 mb-2">
                   <Cute3DFeatureIcon kind="cashback" />
@@ -662,7 +662,7 @@ export function MainView({
               {/* KHUNG 3 — SAU LƯNG PHÍA TRÊN (z-10): Tủ Đồ 3D AR */}
               <div
                 onClick={() => handleActivateFeature("wardrobe")}
-                className="card-behind-top glass-card-3d glass-card-3d-violet cursor-pointer absolute z-10 w-80 px-5 py-4 pb-9 rounded-[28px] flex items-center gap-3"
+                className="card-behind-top glass-card-3d glass-card-3d-violet cursor-pointer absolute z-10 w-[290px] px-5 py-3.5 rounded-[28px] flex items-center gap-3"
               >
                 <Cute3DFeatureIcon kind="wardrobe" />
                 <div className="text-left min-w-0 flex-1">
@@ -680,7 +680,7 @@ export function MainView({
               {/* FOREGROUND ORB: ĐẦU BÉ PING NỔI Ở TIỀN CẢNH (z-30) */}
               <div
                 id="radar-header-area"
-                className="relative z-30 flex flex-col items-center justify-center text-center mt-6"
+                className="relative z-30 flex flex-col items-center justify-center text-center mt-8"
               >
                 <BePingVisor
                   isSpeaking={isSpeaking}

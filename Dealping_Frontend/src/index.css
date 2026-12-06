@@ -272,8 +272,8 @@ html {
 
 /* ================= LIGHT MODE (DEFAULT - SÁNG SỦA, RÕ NÉT) ================= */
 .light-mode {
-  background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 50%, #fdf4ff 100%);
-  color: #0f172a;
+  background: transparent;
+  color: #f8fafc;
 }
 
 .light-mode .apple-glass {
@@ -377,9 +377,9 @@ html {
   color: #475569;
 }
 
-/* ================= DARK MODE (OBSIDIAN SPATIAL #0B0F17 + EMERALD #10B981 + VIOLET #8B5CF6) ================= */
+/* ================= DARK MODE (TRANSPARENT OVER COSMIC BACKDROP + EMERALD + VIOLET) ================= */
 .dark-mode {
-  background: #0B0F17;
+  background: transparent;
   color: #f8fafc;
 }
 
@@ -931,45 +931,45 @@ html {
 }
 
 .card-behind-left {
-  transform: translate3d(-210px, 15px, -110px) rotateY(18deg) rotateZ(-2deg);
-  opacity: 0.86;
+  transform: translate3d(-325px, 12px, -50px) rotateY(12deg) rotateZ(-1.5deg);
+  opacity: 0.92;
   transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .card-behind-left:hover {
-  transform: translate3d(-255px, 0px, 15px) rotateY(6deg) scale(1.03);
+  transform: translate3d(-336px, 4px, 24px) rotateY(4deg) scale(1.03);
   opacity: 1;
   z-index: 50;
-  border-color: rgba(34, 211, 238, 0.55);
-  box-shadow: 0 30px 60px -10px rgba(6, 182, 212, 0.25);
+  border-color: rgba(34, 211, 238, 0.65);
+  box-shadow: 0 30px 60px -10px rgba(6, 182, 212, 0.32);
 }
 
 .card-behind-right {
-  transform: translate3d(210px, 15px, -110px) rotateY(-18deg) rotateZ(2deg);
-  opacity: 0.86;
+  transform: translate3d(325px, 12px, -50px) rotateY(-12deg) rotateZ(1.5deg);
+  opacity: 0.92;
   transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .card-behind-right:hover {
-  transform: translate3d(255px, 0px, 15px) rotateY(-6deg) scale(1.03);
+  transform: translate3d(336px, 4px, 24px) rotateY(-4deg) scale(1.03);
   opacity: 1;
   z-index: 50;
-  border-color: rgba(16, 185, 129, 0.55);
-  box-shadow: 0 30px 60px -10px rgba(16, 185, 129, 0.25);
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow: 0 30px 60px -10px rgba(16, 185, 129, 0.32);
 }
 
 .card-behind-top {
-  transform: translate3d(0px, -155px, -130px) rotateX(15deg);
-  opacity: 0.84;
+  transform: translate3d(0px, -238px, -40px) rotateX(10deg);
+  opacity: 0.92;
   transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .card-behind-top:hover {
-  transform: translate3d(0px, -185px, 15px) rotateX(4deg) scale(1.03);
+  transform: translate3d(0px, -244px, 24px) rotateX(2deg) scale(1.03);
   opacity: 1;
   z-index: 50;
-  border-color: rgba(167, 139, 250, 0.55);
-  box-shadow: 0 30px 60px -10px rgba(139, 92, 246, 0.25);
+  border-color: rgba(167, 139, 250, 0.68);
+  box-shadow: 0 30px 60px -10px rgba(139, 92, 246, 0.34);
 }
 
 .tactile-btn {

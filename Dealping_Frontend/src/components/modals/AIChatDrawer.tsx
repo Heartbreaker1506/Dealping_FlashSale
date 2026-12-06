@@ -9,17 +9,20 @@ import {
   VolumeX,
   X,
 } from "lucide-react"
-import { API_URL } from "../../constants"
 import { SlotItemState } from "../../types"
 import {
+  PlaybackHandle,
+  fetchTtsDataUrl,
+  fetchWithLocalhostTimeout,
+  getCandidateApiBases,
   getProxiedImageUrl,
   handleImageErrorWithProxy,
+  playTtsAudioDataUrl,
   pricingService,
   trackingApiService,
+  unlockSharedAudioContext,
 } from "../../services"
 import { GlowingOrb3D } from "../ui"
-
-const RENDER_API_URL = "https://api-dealping-be-flashsale.onrender.com"
 
 export interface AIRecommendedProduct {
   itemId?: string
@@ -72,15 +75,6 @@ const STARTER_CHIPS = [
   "Tìm quần jean form rộng dưới 500k",
 ]
 
-function getCandidateApiBases(): string[] {
-  const primary = API_URL.replace(/\/$/, "")
-  const bases = [primary]
-  if (!bases.includes(RENDER_API_URL)) {
-    bases.push(RENDER_API_URL)
-  }
-  return bases
-}
-
 /**
  * Parses inline markdown bold markers (`**...**`) into highlighted <strong> spans
  * and strips stray raw `*`, `#`, or backtick syntax so replies read cleanly.
@@ -128,22 +122,22 @@ export function AIChatDrawer({
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const activeAudioRef = useRef<HTMLAudioElement | null>(null)
-  const ttsCacheRef = useRef<Map<string, string>>(new Map())
+  const playbackRef = useRef<PlaybackHandle | null>(null)
+  const ttsSeqRef = useRef(0)
 
   const activeSlot =
     activeSlotNum === 2 ? slot2 : activeSlotNum === 3 ? slot3 : slot1
 
   const stopAudio = useCallback(() => {
-    if (activeAudioRef.current) {
-      activeAudioRef.current.pause()
-      activeAudioRef.current.src = ""
-      activeAudioRef.current = null
+    ttsSeqRef.current += 1
+    if (playbackRef.current) {
+      playbackRef.current.stop()
+      playbackRef.current = null
     }
     setSpeakingMsgId(null)
   }, [])
 
-  // Play real neural Vietnamese voice from Backend POST /api/ai/tts (zero speechSynthesis)
+  // Play real neural Vietnamese voice via shared pre-unlocked Web Audio + Backend POST /api/ai/tts
   const speakReplyWithEdgeTts = useCallback(
     async (msgId: string, rawText: string) => {
       const clean = rawText
@@ -155,56 +149,29 @@ export function AIChatDrawer({
 
       const shortened = clean.length > 260 ? `${clean.slice(0, 260)}...` : clean
       stopAudio()
+      const currentSeq = ttsSeqRef.current
+      unlockSharedAudioContext()
       setSpeakingMsgId(msgId)
 
-      let dataUrl = ttsCacheRef.current.get(shortened) || ""
-      if (!dataUrl) {
-        for (const base of getCandidateApiBases()) {
-          try {
-            const res = await fetch(`${base}/api/ai/tts`, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                text: shortened,
-                voice: "vi-VN-HoaiMyNeural",
-                format: "json",
-              }),
-            })
-            if (!res.ok) continue
-            const json = await res.json()
-            const candidate =
-              json?.dataUrl ||
-              (json?.audioBase64
-                ? `data:${json.mimeType || "audio/mpeg"};base64,${json.audioBase64}`
-                : "")
-            if (candidate) {
-              dataUrl = candidate
-              ttsCacheRef.current.set(shortened, dataUrl)
-              break
-            }
-          } catch {
-            // Try fallback backend URL
-          }
-        }
-      }
-
-      if (!dataUrl) {
-        setSpeakingMsgId(null)
-        return
-      }
-
       try {
-        const audio = new Audio(dataUrl)
-        activeAudioRef.current = audio
-        audio.onended = () => {
-          setSpeakingMsgId(null)
+        const dataUrl = await fetchTtsDataUrl(shortened)
+        if (ttsSeqRef.current !== currentSeq) return
+        const handle = await playTtsAudioDataUrl(dataUrl, {
+          onEnd: () => {
+            if (ttsSeqRef.current !== currentSeq) return
+            playbackRef.current = null
+            setSpeakingMsgId(null)
+          },
+        })
+        if (ttsSeqRef.current !== currentSeq) {
+          handle.stop()
+          return
         }
-        audio.onerror = () => {
-          setSpeakingMsgId(null)
-        }
-        await audio.play()
+        playbackRef.current = handle
       } catch {
-        setSpeakingMsgId(null)
+        if (ttsSeqRef.current === currentSeq) {
+          setSpeakingMsgId(null)
+        }
       }
     },
     [stopAudio]
@@ -248,6 +215,7 @@ export function AIChatDrawer({
   const sendMessageToAI = async (rawPrompt: string) => {
     const trimmed = rawPrompt.trim()
     if (!trimmed || isLoading) return
+    unlockSharedAudioContext()
 
     const userMsg: ChatMessage = {
       id: `user-${Date.now()}`,
@@ -272,15 +240,19 @@ export function AIChatDrawer({
 
     for (const base of getCandidateApiBases()) {
       try {
-        const res = await fetch(`${base}/api/ai/chat`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: trimmed,
-            history: conversationHistory,
-            userId: trackingApiService.getUserId(),
-          }),
-        })
+        const res = await fetchWithLocalhostTimeout(
+          `${base}/api/ai/chat`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              message: trimmed,
+              history: conversationHistory,
+              userId: trackingApiService.getUserId(),
+            }),
+          },
+          base.includes("localhost")
+        )
         if (!res.ok) {
           lastErr = new Error(`HTTP ${res.status}`)
           continue

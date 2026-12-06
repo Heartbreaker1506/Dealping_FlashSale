@@ -1,4 +1,5 @@
 import { API_URL } from "../constants"
+import { fetchWithLocalhostTimeout } from "./ttsAudioService"
 
 const RENDER_API_URL = "https://api-dealping-be-flashsale.onrender.com"
 const DB_NAME = "dealping_ar_wardrobe"
@@ -186,7 +187,11 @@ export async function fetchImageBlobThroughProxy(imageUrl: string): Promise<Blob
   for (const base of getCandidateBaseUrls()) {
     try {
       const target = `${base}/api/proxy-image?url=${encodeURIComponent(trimmed)}`
-      const res = await fetch(target, { mode: "cors" })
+      const res = await fetchWithLocalhostTimeout(
+        target,
+        { mode: "cors" },
+        base.includes("localhost")
+      )
       if (res.ok) {
         const blob = await res.blob()
         if (blob.size > 0) return blob
