@@ -22,6 +22,7 @@ import {
   preloadBackgroundRemoval,
   pricingService,
 } from "../../services"
+import { getCandidateApiBases } from "../../services/ttsAudioService"
 
 export interface ARTryOnProduct {
   productName: string
@@ -234,6 +235,11 @@ export function ARTryOnModal({
   const [rotationDeg, setRotationDeg] = useState<number>(0)
   const [opacityPct, setOpacityPct] = useState<number>(95)
   const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null)
+  const [aiTryOnResultUrl, setAiTryOnResultUrl] = useState<string | null>(null)
+  const [aiTryOnLoading, setAiTryOnLoading] = useState<boolean>(false)
+  const [aiTryOnError, setAiTryOnError] = useState<string | null>(null)
+  const [aiTryOnProvider, setAiTryOnProvider] = useState<string | null>(null)
+  const [showAiTryOnResult, setShowAiTryOnResult] = useState<boolean>(false)
 
   const refreshWardrobeHistory = useCallback(async () => {
     const items = await listCachedCutouts()
@@ -250,6 +256,10 @@ export function ARTryOnModal({
   // Sync incoming product when modal opens or product changes
   useEffect(() => {
     if (!isOpen) return
+    setAiTryOnResultUrl(null)
+    setAiTryOnError(null)
+    setAiTryOnProvider(null)
+    setShowAiTryOnResult(false)
     if (product?.imageUrl) {
       setActiveImageUrl(product.imageUrl)
       setActiveProductTitle(product.productName || "Sản phẩm DealPing")
@@ -784,6 +794,16 @@ export function ARTryOnModal({
   ])
 
   const handleCaptureSnapshot = () => {
+    if (showAiTryOnResult && aiTryOnResultUrl) {
+      const link = document.createElement("a")
+      link.href = aiTryOnResultUrl
+      link.target = "_blank"
+      link.download = `dealping-ai-tryon-${Date.now()}.png`
+      link.click()
+      setSnapshotNotice("Đã tải ảnh AI Try-On siêu thực về máy!")
+      window.setTimeout(() => setSnapshotNotice(null), 2600)
+      return
+    }
     const canvas = canvasRef.current
     if (!canvas) return
     const dataUrl = canvas.toDataURL("image/png")
@@ -793,6 +813,84 @@ export function ARTryOnModal({
     link.click()
     setSnapshotNotice("Đã lưu ảnh mặc thử PNG về máy!")
     window.setTimeout(() => setSnapshotNotice(null), 2600)
+  }
+
+  const handleRunAiTryOn = async () => {
+    setAiTryOnError(null)
+
+    let personImage = portraitUrl
+    if (!personImage && cameraActive && videoRef.current && videoRef.current.videoWidth > 0) {
+      const snapCanvas = document.createElement("canvas")
+      snapCanvas.width = videoRef.current.videoWidth
+      snapCanvas.height = videoRef.current.videoHeight
+      const snapCtx = snapCanvas.getContext("2d")
+      if (snapCtx) {
+        snapCtx.translate(snapCanvas.width, 0)
+        snapCtx.scale(-1, 1)
+        snapCtx.drawImage(videoRef.current, 0, 0, snapCanvas.width, snapCanvas.height)
+        personImage = snapCanvas.toDataURL("image/jpeg", 0.9)
+      }
+    }
+
+    if (!personImage) {
+      setAiTryOnError("Vui lòng bấm 'Tải Ảnh Người' hoặc 'Bật Camera AR' trước khi chạy AI Try-On.")
+      return
+    }
+
+    if (!activeImageUrl || activeImageUrl.startsWith("data:image/svg")) {
+      setAiTryOnError("Vui lòng chọn 1 ảnh áo Shopee/tự tải lên (không phải áo demo SVG).")
+      return
+    }
+
+    setAiTryOnLoading(true)
+    try {
+      let finalResult: any = null
+      let lastErrorMessage = "Không thể kết nối cổng AI Try-On."
+
+      for (const base of getCandidateApiBases()) {
+        try {
+          const controller = new AbortController()
+          const timeoutMs = base.includes("localhost") ? 65000 : 65000
+          const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+          const res = await fetch(`${base}/api/ar/try-on`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              personImage,
+              garmentImageUrl: activeImageUrl,
+              garmentDescription: activeProductTitle,
+              category: "tops",
+            }),
+          }).finally(() => window.clearTimeout(timer))
+
+          const json = await res.json().catch(() => ({}))
+          if (res.ok && (json?.resultImageUrl || json?.data?.resultImageUrl)) {
+            finalResult = json
+            break
+          }
+          if (json?.message) {
+            lastErrorMessage = json.message
+          }
+        } catch (err: any) {
+          if (err?.message) lastErrorMessage = err.message
+        }
+      }
+
+      const resolvedUrl =
+        finalResult?.resultImageUrl || finalResult?.data?.resultImageUrl || null
+      if (!resolvedUrl) {
+        throw new Error(lastErrorMessage)
+      }
+
+      setAiTryOnResultUrl(resolvedUrl)
+      setAiTryOnProvider(finalResult?.provider || finalResult?.data?.provider || "ai-vton")
+      setShowAiTryOnResult(true)
+    } catch (err: any) {
+      setAiTryOnError(err?.message || "Lỗi xử lý AI Try-On, vui lòng thử lại sau.")
+    } finally {
+      setAiTryOnLoading(false)
+    }
   }
 
   const handleResetAdjustments = () => {
@@ -950,8 +1048,15 @@ export function ARTryOnModal({
                 ref={canvasRef}
                 width={540}
                 height={720}
-                className="w-full h-full object-cover"
+                className={`w-full h-full object-cover ${showAiTryOnResult && aiTryOnResultUrl ? "hidden" : ""}`}
               />
+              {showAiTryOnResult && aiTryOnResultUrl && (
+                <img
+                  src={aiTryOnResultUrl}
+                  alt={`Kết quả AI Try-On - ${activeProductTitle}`}
+                  className="w-full h-full object-contain bg-[#040711]"
+                />
+              )}
 
               {/* Live Tracking Status Badge */}
               <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
@@ -1008,17 +1113,23 @@ export function ARTryOnModal({
                 )}
               </div>
 
-              {/* Cutout Loading Overlay */}
-              {isCutting && (
+              {/* Cutout or AI VTON Loading Overlay */}
+              {(isCutting || aiTryOnLoading) && (
                 <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
                   <Sparkles className="w-7 h-7 text-cyan-300 animate-spin mb-2" />
-                  <p className="text-xs font-bold text-white">{cutoutStatus}</p>
-                  <div className="w-48 h-1.5 rounded-full bg-white/10 mt-2.5 overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
-                      style={{ width: `${cutoutProgress}%` }}
-                    />
-                  </div>
+                  <p className="text-xs font-bold text-white">
+                    {aiTryOnLoading
+                      ? "✨ AI VTON (Fashn.ai / IDM-VTON) đang ướm áo lên dáng người..."
+                      : cutoutStatus}
+                  </p>
+                  {!aiTryOnLoading && (
+                    <div className="w-48 h-1.5 rounded-full bg-white/10 mt-2.5 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
+                        style={{ width: `${cutoutProgress}%` }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1075,6 +1186,41 @@ export function ARTryOnModal({
                 <span>Chụp Lưu PNG</span>
               </button>
             </div>
+
+            {/* AI Virtual Try-On Portal CTA + Toggle */}
+            <div className="mt-2 w-full flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={aiTryOnLoading}
+                onClick={() => void handleRunAiTryOn()}
+                className="flex-1 min-w-[200px] py-2 px-3 rounded-xl bg-gradient-to-r from-fuchsia-500/90 via-violet-500/90 to-cyan-400/90 hover:brightness-110 disabled:opacity-60 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 shadow-md active:scale-[0.99] transition cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {aiTryOnLoading
+                    ? "Đang render ảnh mặc thật..."
+                    : "✨ Mặc Thử AI Siêu Thực (Fashn / IDM-VTON)"}
+                </span>
+              </button>
+
+              {aiTryOnResultUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowAiTryOnResult((v) => !v)}
+                  className="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-cyan-400/40 text-cyan-200 font-bold text-[11px] cursor-pointer"
+                >
+                  {showAiTryOnResult
+                    ? "📷 Xem Live 3D AR"
+                    : `✨ Xem Kết Quả (${aiTryOnProvider || "AI"})`}
+                </button>
+              )}
+            </div>
+
+            {aiTryOnError && (
+              <p className="mt-1.5 text-[11px] text-rose-300 text-center px-2">
+                {aiTryOnError}
+              </p>
+            )}
 
             <input
               ref={portraitFileInputRef}

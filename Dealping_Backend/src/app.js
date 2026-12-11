@@ -12,11 +12,14 @@ const workerRoutes = require("./routes/worker.routes");
 const aiRoutes = require("./routes/ai.routes");
 const cashbackRoutes = require("./routes/cashback.routes");
 const proxyRoutes = require("./routes/proxy.routes");
+const arRoutes = require("./routes/ar.routes");
 const firebaseAdmin = require("./config/firebase");
 
 const app = express();
 
 app.use(cors());
+// Cổng /api/ar nhận ảnh tự chụp base64 dung lượng lớn hơn mặc định 100KB của Express
+app.use("/api/ar", express.json({ limit: "15mb" }), arRoutes);
 app.use(express.json());
 
 app.get("/health", (req, res) => res.json({ status: "ok" }));

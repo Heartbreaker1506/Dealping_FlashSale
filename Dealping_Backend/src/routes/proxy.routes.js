@@ -1,47 +1,11 @@
 const express = require("express");
 const axios = require("axios");
-const net = require("net");
 const asyncHandler = require("../utils/asyncHandler");
+const { isBlockedHost, resolveMarketplaceReferer } = require("../utils/networkSecurity");
 
 const router = express.Router();
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // Giới hạn tối đa 10MB cho 1 ảnh sản phẩm
-
-/**
- * Chặn các hostname/IP nội bộ để tránh SSRF
- */
-function isBlockedHost(hostname = "") {
-  const host = String(hostname || "").toLowerCase().trim();
-  if (!host) return true;
-  if (
-    host === "localhost" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "::1"
-  ) {
-    return true;
-  }
-
-  const ipType = net.isIP(host);
-  if (ipType === 4) {
-    const parts = host.split(".").map(Number);
-    if (
-      parts[0] === 10 ||
-      parts[0] === 127 ||
-      parts[0] === 0 ||
-      (parts[0] === 169 && parts[1] === 254) ||
-      (parts[0] === 192 && parts[1] === 168) ||
-      (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31)
-    ) {
-      return true;
-    }
-  } else if (ipType === 6) {
-    if (host.startsWith("fe80:") || host.startsWith("fc") || host.startsWith("fd")) {
-      return true;
-    }
-  }
-  return false;
-}
 
 /**
  * GET /api/proxy-image?url=...
@@ -83,17 +47,7 @@ router.get(
       });
     }
 
-    const hostLower = targetUrl.hostname.toLowerCase();
-    let referer = "https://shopee.vn/";
-    if (
-      hostLower.includes("tiktok") ||
-      hostLower.includes("ibyteimg") ||
-      hostLower.includes("byteoversea")
-    ) {
-      referer = "https://www.tiktok.com/";
-    } else if (hostLower.includes("slatic") || hostLower.includes("lazada")) {
-      referer = "https://www.lazada.vn/";
-    }
+    const referer = resolveMarketplaceReferer(targetUrl.hostname);
 
     try {
       const response = await axios.get(targetUrl.toString(), {
