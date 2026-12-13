@@ -40,12 +40,15 @@ function escapeXml(unsafe = "") {
 }
 
 /**
- * Làm sạch văn bản trước khi đưa vào TTS (bỏ markdown, emoji thừa, rút gọn khoảng trắng)
+ * Làm sạch văn bản & chuẩn hóa cách đọc tiếng Việt trước khi đưa vào ElevenLabs / Edge-TTS
  */
 function sanitizeSpeechText(rawText = "") {
   return String(rawText || "")
     .replace(/[*_`~#>•→]/g, " ")
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, " ")
+    .replace(/\b(\d+)\s*k\b/gi, "$1 nghìn")
+    .replace(/\b90d\b/gi, "90 ngày")
+    .replace(/(\d+)\s*%/g, "$1 phần trăm")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 600);

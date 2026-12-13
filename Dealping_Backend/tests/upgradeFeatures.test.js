@@ -11,7 +11,14 @@ const {
   scoreStrictFashionMatch,
   chatWithAssistant,
 } = require("../src/services/aiShoppingAssistant.service");
-const { seedCatalog, isCleanFashionRecord } = require("../scripts/seedCatalog");
+const {
+  seedCatalog,
+  isCleanFashionRecord,
+  isPlaceholderImageUrl,
+} = require("../scripts/seedCatalog");
+const http = require("node:http");
+const app = require("../src/app");
+const arTryOnService = require("../src/services/arTryOn.service");
 const shopeePriceService = require("../src/services/shopeePriceService");
 const trackingItemsService = require("../src/services/trackingItems.service");
 const ttsService = require("../src/services/tts.service");
@@ -168,6 +175,7 @@ test("seedCatalog đọc được file Excel .xlsx và lọc sạch sản phẩm
     syncDb: false,
     saveJson: false,
     fashionOnly: true,
+    enrichImages: false,
   });
 
   assert.equal(seeded.importedCount, 1);
@@ -176,6 +184,16 @@ test("seedCatalog đọc được file Excel .xlsx và lọc sạch sản phẩm
   assert.equal(
     seeded.items[0].imageUrl,
     "https://down-vn.img.susercontent.com/file/vn-11134207-excelimg01"
+  );
+
+  // Chặn ảnh lọ Vitamin / placeholder cũ
+  assert.equal(
+    isPlaceholderImageUrl("https://cf.shopee.vn/file/49119e891a44fa135f5f6f5fd4cfc747"),
+    true
+  );
+  assert.equal(
+    isPlaceholderImageUrl("https://cf.shopee.vn/file/vn-11134207-81ztc-mq72d0gn4b2818"),
+    false
   );
 });
 
@@ -270,4 +288,113 @@ test("TTS Service: SSML giữ nguyên giá tiền 149.000đ, escape XML và Elev
   });
   assert.ok(fallbackRes.audioBuffer.length > 0);
   assert.notEqual(fallbackRes.provider, "elevenlabs");
+
+  const formattedPronunciation = ttsService.sanitizeSpeechText("Áo giá 149k giảm 20% so với 90d");
+  assert.equal(formattedPronunciation, "Áo giá 149 nghìn giảm 20 phần trăm so với 90 ngày");
+});
+
+test("POST /api/ar/try-on & arTryOn.service: SSRF guard, inline Shopee garment, Fashn.ai + Replicate fallback & >100KB payload", async (t) => {
+  await assert.rejects(
+    () =>
+      arTryOnService.prepareImageForVton("http://127.0.0.1:8080/secret.png", "personImage"),
+    (err) => err.statusCode === 403
+  );
+
+  const prevFashn = process.env.FASHN_API_KEY;
+  const prevRep = process.env.REPLICATE_API_TOKEN;
+  delete process.env.FASHN_API_KEY;
+  delete process.env.REPLICATE_API_TOKEN;
+
+  t.after(() => {
+    if (prevFashn === undefined) delete process.env.FASHN_API_KEY;
+    else process.env.FASHN_API_KEY = prevFashn;
+    if (prevRep === undefined) delete process.env.REPLICATE_API_TOKEN;
+    else process.env.REPLICATE_API_TOKEN = prevRep;
+  });
+
+  await assert.rejects(
+    () =>
+      arTryOnService.generateVirtualTryOn({
+        personImage: "data:image/png;base64,iVBORw0KGgo=",
+        garmentImage: "data:image/png;base64,iVBORw0KGgo=",
+      }),
+    (err) => err.statusCode === 503
+  );
+
+  process.env.FASHN_API_KEY = "test_fashn_key";
+  process.env.REPLICATE_API_TOKEN = "test_rep_token";
+
+  let fashnRunAttempts = 0;
+  t.mock.method(axios, "get", async (url, config) => {
+    if (String(url).includes("down-vn.img.susercontent.com")) {
+      assert.equal(config.headers.Referer, "https://shopee.vn/");
+      return {
+        headers: { "content-type": "image/jpeg" },
+        data: Buffer.from("MOCK-SHOPEE-SHIRT-JPEG"),
+      };
+    }
+    if (String(url).includes("api.fashn.ai/v1/status/job_fashn_1")) {
+      return {
+        data: {
+          id: "job_fashn_1",
+          status: "completed",
+          output: ["https://cdn.fashn.ai/outputs/tryon_ok.png"],
+        },
+      };
+    }
+    throw new Error(`Unexpected GET ${url}`);
+  });
+
+  t.mock.method(axios, "post", async (url, payload) => {
+    if (String(url).includes("api.fashn.ai/v1/run")) {
+      fashnRunAttempts++;
+      assert.ok(payload.inputs.garment_image.startsWith("data:image/jpeg;base64,"));
+      if (fashnRunAttempts === 1) {
+        return { data: { id: "job_fashn_1", status: "starting" } };
+      }
+      throw new Error("Fashn GPU busy");
+    }
+    if (String(url).includes("api.replicate.com/v1/predictions")) {
+      assert.ok(payload.input.human_img.startsWith("data:image/png;base64,"));
+      assert.ok(payload.input.garm_img.startsWith("data:image/jpeg;base64,"));
+      return {
+        data: {
+          id: "rep_pred_1",
+          status: "succeeded",
+          output: ["https://replicate.delivery/pbxt/idm_vton_ok.png"],
+        },
+      };
+    }
+    throw new Error(`Unexpected POST ${url}`);
+  });
+
+  // Lần 1: Gọi HTTP POST /api/ar/try-on qua Express với ảnh người > 130KB base64 để kiểm tra limit 15mb
+  const largeBase64Payload = "A".repeat(140000);
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const port = server.address().port;
+
+  const res = await fetch(`http://127.0.0.1:${port}/api/ar/try-on`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      personImage: `data:image/png;base64,${largeBase64Payload}`,
+      garmentImageUrl: "https://down-vn.img.susercontent.com/file/vn-11134207-7ras8-md1ko4wd5qosc4",
+      category: "tops",
+    }),
+  });
+  assert.equal(res.status, 200);
+  const json = await res.json();
+  assert.equal(json.success, true);
+  assert.equal(json.provider, "fashn");
+  assert.equal(json.resultImageUrl, "https://cdn.fashn.ai/outputs/tryon_ok.png");
+
+  // Lần 2: Fashn.ai báo lỗi -> tự động fallback sang Replicate IDM-VTON
+  const fallbackTryOn = await arTryOnService.generateVirtualTryOn({
+    personImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+    garmentImage: "https://down-vn.img.susercontent.com/file/vn-11134207-7ras8-md1ko4wd5qosc4",
+  });
+  assert.equal(fallbackTryOn.provider, "replicate");
+  assert.equal(fallbackTryOn.resultImageUrl, "https://replicate.delivery/pbxt/idm_vton_ok.png");
 });

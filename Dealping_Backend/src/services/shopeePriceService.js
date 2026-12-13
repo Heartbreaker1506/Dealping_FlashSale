@@ -398,12 +398,23 @@ function extractUrlHintsInline(urlStr = "") {
   return hints;
 }
 
-function collectShopeeProductImages({ product, data, urlImageUrls = [], matchedModelImage = null }) {
+function collectShopeeProductImages({
+  product,
+  data,
+  urlImageUrls = [],
+  matchedModelImage = null,
+  rawModels = [],
+}) {
   const rawList = [];
   for (const u of urlImageUrls) rawList.push(u);
   if (matchedModelImage) rawList.push(matchedModelImage);
 
-  const primary = product?.imageUrl || product?.image || product?.image_url || null;
+  const primary =
+    product?.imageUrl ||
+    product?.image ||
+    product?.image_url ||
+    product?.item?.image ||
+    null;
   if (primary) rawList.push(primary);
 
   const arraySources = [
@@ -418,7 +429,11 @@ function collectShopeeProductImages({ product, data, urlImageUrls = [], matchedM
     }
   }
 
-  const tierVariations = product?.tier_variations || product?.item?.tier_variations || data?.data?.item?.tier_variations || [];
+  const tierVariations =
+    product?.tier_variations ||
+    product?.item?.tier_variations ||
+    data?.data?.item?.tier_variations ||
+    [];
   if (Array.isArray(tierVariations)) {
     for (const tv of tierVariations) {
       if (Array.isArray(tv?.images)) {
@@ -427,16 +442,27 @@ function collectShopeeProductImages({ product, data, urlImageUrls = [], matchedM
     }
   }
 
+  if (Array.isArray(rawModels)) {
+    for (const m of rawModels) {
+      const mImg = m?.image || m?.imageUrl || m?.image_url;
+      if (mImg) rawList.push(mImg);
+    }
+  }
+
   const deduped = [];
   const seen = new Set();
   for (const candidate of rawList) {
     const normalized = normalizeShopeeImageCdnUrl(candidate);
     if (!normalized) continue;
-    const key = normalized.replace(/^https?:\/\/(cf\.shopee\.vn|down-vn\.img\.susercontent\.com)\/file\//i, "");
+    const key = normalized.replace(
+      /^https?:\/\/(cf\.shopee\.vn|down-vn\.img\.susercontent\.com)\/file\//i,
+      ""
+    );
     if (!seen.has(key)) {
       seen.add(key);
       deduped.push(normalized);
     }
+    if (deduped.length >= 12) break;
   }
   return deduped;
 }
@@ -530,6 +556,7 @@ async function fetchCurrentPrice(itemId, shopId, url = "", urlHints = null) {
         data,
         urlImageUrls,
         matchedModelImage,
+        rawModels,
       });
 
       const fallbackApiImage = normalizeShopeeImageCdnUrl(
