@@ -151,7 +151,7 @@ export function FramelessSlotWheel({
       {/* UPPER DRUM ROWS — BARELESS DIRECT ON DARK BLURRED BACKDROP */}
       {isWheelOpen && (
         <div className="w-full flex flex-col items-center pointer-events-auto select-none mb-1.5">
-          {TOP_ROWS.map((row) => {
+          {TOP_ROWS.filter((row) => Math.abs(row.offset) < Math.max(2, len - 1)).map((row) => {
             const item = getSlotAtOffset(row.offset)
             return (
               <button
@@ -260,7 +260,7 @@ export function FramelessSlotWheel({
       {/* LOWER DRUM ROWS — BARELESS DIRECT ON DARK BLURRED BACKDROP */}
       {isWheelOpen && (
         <div className="w-full flex flex-col items-center pointer-events-auto select-none mt-1.5">
-          {BOTTOM_ROWS.map((row) => {
+          {BOTTOM_ROWS.filter((row) => Math.abs(row.offset) < Math.max(2, len - 1)).map((row) => {
             const item = getSlotAtOffset(row.offset)
             return (
               <button

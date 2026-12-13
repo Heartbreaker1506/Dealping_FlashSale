@@ -10,7 +10,15 @@ import { ViewRouter } from "./components/views"
 import { AppModalsContainer, AIChatDrawer } from "./components/modals"
 import { AIRecommendedProduct } from "./components/modals/AIChatDrawer"
 import { ARTryOnModal, ARTryOnProduct } from "./components/modals/ARTryOnModal"
+import { CashbackWalletModal, WalletActiveBuyProduct } from "./components/modals/CashbackWalletModal"
 import { GlowingOrb3D } from "./components/ui"
+import {
+  DealpingAuthUser,
+  getStoredAuthSession,
+  signInWithGooglePopup,
+  signOutDealping,
+  unlockSharedAudioContext,
+} from "./services"
 import {
   useToast,
   useTutorial,
@@ -37,6 +45,13 @@ export default function App() {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isAIChatOpen, setIsAIChatOpen] = useState(false)
   const [isARModalOpen, setIsARModalOpen] = useState(false)
+  const [isWalletModalOpen, setIsWalletModalOpen] = useState(false)
+  const [walletShowConfig, setWalletShowConfig] = useState(false)
+  const [authUser, setAuthUser] = useState<DealpingAuthUser | null>(
+    () => getStoredAuthSession()?.user || null
+  )
+  const [authLoading, setAuthLoading] = useState(false)
+  const [justLoggedInNonce, setJustLoggedInNonce] = useState(0)
   const [arModalProduct, setArModalProduct] = useState<ARTryOnProduct | null>(
     null
   )
@@ -254,6 +269,86 @@ export default function App() {
     )
   }
 
+  const handleGoogleLogin = async () => {
+    if (authLoading) return
+    unlockSharedAudioContext()
+    setAuthLoading(true)
+    try {
+      const session = await signInWithGooglePopup()
+      setAuthUser(session.user)
+      if (session.user.unlockedSlot2) {
+        setSlot2BubbleUnlocked(true)
+      }
+      setJustLoggedInNonce(Date.now())
+      setWalletShowConfig(false)
+      if (view !== "main") {
+        enterMain(false)
+      }
+      showToast(
+        "🎉 Đăng nhập Google thành công!",
+        `Xin chào ${session.user.displayName || session.user.email}`,
+        "✨"
+      )
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : ""
+      if (msg === "FIREBASE_CONFIG_MISSING") {
+        setWalletShowConfig(true)
+        setIsWalletModalOpen(true)
+        showToast(
+          "⚙️ Cần cấu hình Firebase Web",
+          "Điền VITE_FIREBASE_* trong Ví Hoàn Tiền hoặc .env để bật Google Sign-In.",
+          "⚙️"
+        )
+      } else {
+        showToast(
+          "⚠️ Đăng nhập chưa thành công",
+          msg || "Vui lòng thử đăng nhập Google lại nhé!",
+          "⚠️"
+        )
+      }
+    } finally {
+      setAuthLoading(false)
+    }
+  }
+
+  const handleLogout = async () => {
+    await signOutDealping()
+    setAuthUser(null)
+    showToast(
+      "👋 Đã đăng xuất",
+      "Tài khoản đã chuyển về chế độ Khách.",
+      "👋"
+    )
+  }
+
+  const activeWalletSlot =
+    lastActiveSlot === 2 ? slot2 : lastActiveSlot === 3 ? slot3 : slot1
+  const activeWalletBuyUrl =
+    activeWalletSlot.affiliateUrl ||
+    (activeWalletSlot.input && activeWalletSlot.input.startsWith("http")
+      ? activeWalletSlot.input
+      : "")
+  const activeWalletPrice =
+    activeWalletSlot.voucherPrice || activeWalletSlot.basePrice || 0
+  const activeWalletProduct: WalletActiveBuyProduct | null =
+    activeWalletBuyUrl && (activeWalletSlot.previewName || activeWalletSlot.productName)
+      ? {
+          productName:
+            activeWalletSlot.previewName || activeWalletSlot.productName,
+          buyUrl: activeWalletBuyUrl,
+          cashbackAmount:
+            activeWalletSlot.cashbackAmount &&
+            activeWalletSlot.cashbackAmount > 0
+              ? activeWalletSlot.cashbackAmount
+              : Math.round(activeWalletPrice * 0.05),
+          cashbackRatePct:
+            activeWalletSlot.cashbackRatePercent &&
+            activeWalletSlot.cashbackRatePercent > 0
+              ? activeWalletSlot.cashbackRatePercent
+              : 5,
+        }
+      : null
+
   return (
     <AppLayout
       phoneScreenRef={phoneScreenRef}
@@ -273,12 +368,20 @@ export default function App() {
         onClose={() => setPushNotification(null)}
       />
 
-      {/* Top Control Bar — Strictly Squircle Logo + DEALPING */}
+      {/* Top Control Bar — Squircle Logo + DEALPING + Cashback Wallet & Google Login */}
       <TopControlBar
         isDark={isDark}
         onNavigate={(newView) => {
           setIsMenuOpen(false)
           setView(newView)
+        }}
+        authUser={authUser}
+        authLoading={authLoading}
+        onGoogleLogin={() => void handleGoogleLogin()}
+        onLogout={() => void handleLogout()}
+        onOpenWallet={() => {
+          setWalletShowConfig(false)
+          setIsWalletModalOpen(true)
         }}
       />
 
@@ -358,7 +461,13 @@ export default function App() {
         onBlockedFeedbackClick={() => setView("feedback")}
         onOpenAIChat={() => setIsAIChatOpen(true)}
         onOpenARModal={handleOpenARModal}
+        onOpenWallet={() => {
+          setWalletShowConfig(false)
+          setIsWalletModalOpen(true)
+        }}
         externalInspectRequest={externalInspectRequest}
+        justLoggedInNonce={justLoggedInNonce}
+        authDisplayName={authUser?.displayName || authUser?.email?.split("@")[0]}
       />
 
       {/* Floating AI 3D Launcher (only for secondary sub-views outside main/onboarding) */}
@@ -395,6 +504,21 @@ export default function App() {
         onClose={() => setIsARModalOpen(false)}
         product={arModalProduct}
         slotNum={arModalSlotNum}
+      />
+
+      {/* Cashback Wallet & Google Sign-In Modal */}
+      <CashbackWalletModal
+        isOpen={isWalletModalOpen}
+        onClose={() => {
+          setIsWalletModalOpen(false)
+          setWalletShowConfig(false)
+        }}
+        authUser={authUser}
+        authLoading={authLoading}
+        onGoogleLogin={handleGoogleLogin}
+        onLogout={handleLogout}
+        initialShowConfig={walletShowConfig}
+        activeBuyProduct={activeWalletProduct}
       />
 
       {/* Consolidated Modals */}

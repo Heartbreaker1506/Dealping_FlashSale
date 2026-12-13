@@ -1,5 +1,9 @@
 import { API_URL } from "../constants"
-import { fetchWithLocalhostTimeout } from "./ttsAudioService"
+import {
+  fetchWithLocalhostTimeout,
+  getCandidateApiBases,
+} from "./ttsAudioService"
+import { getStoredAuthSession } from "./authService"
 
 const RENDER_API_URL = "https://api-dealping-be-flashsale.onrender.com"
 const DB_NAME = "dealping_ar_wardrobe"
@@ -11,6 +15,7 @@ export type ArCutoutStage =
   | "cache-hit"
   | "fetching"
   | "removing-bg"
+  | "trimming-halo"
   | "saving"
   | "ready"
 
@@ -21,6 +26,7 @@ export interface CutoutRecord {
   width: number
   height: number
   blob: Blob
+  haloTrimmed?: boolean
   updatedAt: number
 }
 
@@ -243,6 +249,172 @@ function measureImageDimensions(
   })
 }
 
+async function blobToDrawableImage(
+  blob: Blob
+): Promise<{ src: CanvasImageSource; width: number; height: number; cleanup?: () => void }> {
+  if (typeof createImageBitmap === "function") {
+    const bmp = await createImageBitmap(blob)
+    return {
+      src: bmp,
+      width: bmp.width,
+      height: bmp.height,
+      cleanup: () => bmp.close(),
+    }
+  }
+  return await new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob)
+    const img = new Image()
+    img.onload = () =>
+      resolve({
+        src: img,
+        width: img.naturalWidth || 512,
+        height: img.naturalHeight || 512,
+        cleanup: () => URL.revokeObjectURL(url),
+      })
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url)
+      reject(err)
+    }
+    img.src = url
+  })
+}
+
+/**
+ * Removes 1-2px outer pale/white background-removal halo ring ("gọt viền nhiễu trắng")
+ * and tightly crops empty top/side transparent padding so y=0 sits strictly at the shirt collar.
+ */
+async function refineCutoutTrimWhiteHaloAndCrop(
+  rawPngBlob: Blob
+): Promise<{ blob: Blob; width: number; height: number }> {
+  try {
+    const decoded = await blobToDrawableImage(rawPngBlob)
+    const maxDim = 960
+    const scale =
+      Math.max(decoded.width, decoded.height) > maxDim
+        ? maxDim / Math.max(decoded.width, decoded.height)
+        : 1
+    const w = Math.max(1, Math.round(decoded.width * scale))
+    const h = Math.max(1, Math.round(decoded.height * scale))
+
+    const work = document.createElement("canvas")
+    work.width = w
+    work.height = h
+    const wCtx = work.getContext("2d", { willReadFrequently: true })
+    if (!wCtx) {
+      decoded.cleanup?.()
+      const dims = await measureImageDimensions(rawPngBlob)
+      return { blob: rawPngBlob, width: dims.width, height: dims.height }
+    }
+
+    wCtx.drawImage(decoded.src, 0, 0, w, h)
+    decoded.cleanup?.()
+
+    const imgData = wCtx.getImageData(0, 0, w, h)
+    const data = imgData.data
+    const origAlpha = new Uint8Array(w * h)
+    for (let i = 0; i < w * h; i += 1) {
+      origAlpha[i] = data[i * 4 + 3]
+    }
+
+    let minX = w
+    let minY = h
+    let maxX = -1
+    let maxY = -1
+
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const idx = y * w + x
+        let a = origAlpha[idx]
+        if (a < 16) {
+          data[idx * 4 + 3] = 0
+          continue
+        }
+
+        const p = idx * 4
+        const r = data[p]
+        const g = data[p + 1]
+        const b = data[p + 2]
+        const maxC = Math.max(r, g, b)
+        const minC = Math.min(r, g, b)
+        const isNearWhite = maxC > 188 && maxC - minC < 44
+        const isPureWhiteRim = minC > 224 && maxC - minC < 26
+
+        if ((isNearWhite && a < 248) || isPureWhiteRim) {
+          // Check 2px outer neighborhood alpha to strip bright white background halo ring cleanly
+          let minNeighbor1px = 255
+          let minNeighbor2px = 255
+          for (let dy = -2; dy <= 2; dy += 1) {
+            const ny = y + dy
+            if (ny < 0 || ny >= h) {
+              minNeighbor1px = 0
+              minNeighbor2px = 0
+              break
+            }
+            for (let dx = -2; dx <= 2; dx += 1) {
+              const nx = x + dx
+              if (nx < 0 || nx >= w) {
+                minNeighbor1px = 0
+                minNeighbor2px = 0
+                break
+              }
+              const na = origAlpha[ny * w + nx]
+              if (na < minNeighbor2px) minNeighbor2px = na
+              if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1 && na < minNeighbor1px) {
+                minNeighbor1px = na
+              }
+            }
+          }
+
+          if (isPureWhiteRim && minNeighbor1px < 20) {
+            a = 0
+            data[p + 3] = 0
+          } else if (isNearWhite && a < 248 && minNeighbor2px < 36) {
+            // Strip outermost semi-transparent white fringe completely; feather slightly deeper pixels
+            a = minNeighbor2px < 12 ? 0 : Math.floor(a * 0.25)
+            data[p + 3] = a
+          }
+        }
+
+        if (a >= 24) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+        }
+      }
+    }
+
+    wCtx.putImageData(imgData, 0, 0)
+
+    if (maxX <= minX || maxY <= minY) {
+      return { blob: rawPngBlob, width: w, height: h }
+    }
+
+    const pad = 2
+    const cx = Math.max(0, minX - pad)
+    const cy = Math.max(0, minY - pad)
+    const cw = Math.min(w - cx, maxX - minX + 1 + pad * 2)
+    const ch = Math.min(h - cy, maxY - minY + 1 + pad * 2)
+
+    const out = document.createElement("canvas")
+    out.width = cw
+    out.height = ch
+    const oCtx = out.getContext("2d")
+    if (!oCtx) {
+      return { blob: rawPngBlob, width: w, height: h }
+    }
+    oCtx.drawImage(work, cx, cy, cw, ch, 0, 0, cw, ch)
+
+    const trimmedBlob = await new Promise<Blob>((resolve) => {
+      out.toBlob((b) => resolve(b || rawPngBlob), "image/png", 0.94)
+    })
+    return { blob: trimmedBlob, width: cw, height: ch }
+  } catch {
+    const dims = await measureImageDimensions(rawPngBlob)
+    return { blob: rawPngBlob, width: dims.width, height: dims.height }
+  }
+}
+
 export async function cutProductImageWithCache(
   imageUrl: string,
   productName = "Sản phẩm DealPing",
@@ -254,7 +426,7 @@ export async function cutProductImageWithCache(
   }
 
   const cached = await getCachedCutout(cleanUrl)
-  if (cached && cached.blob && cached.blob.size > 0) {
+  if (cached && cached.blob && cached.blob.size > 0 && cached.haloTrimmed) {
     onProgress?.("cache-hit", 100)
     return {
       objectUrl: URL.createObjectURL(cached.blob),
@@ -270,36 +442,142 @@ export async function cutProductImageWithCache(
 
   onProgress?.("removing-bg", 35)
   const { removeBackground } = await import("@imgly/background-removal")
-  const cutoutBlob = await removeBackground(sourceBlob, {
+  const rawCutoutBlob = await removeBackground(sourceBlob, {
     model: "isnet_quint8",
     output: { format: "image/png", quality: 0.92 },
     progress: (_key: string, current: number, total: number) => {
       if (total > 0) {
         const ratio = Math.min(1, Math.max(0, current / total))
-        onProgress?.("removing-bg", 35 + Math.round(ratio * 55))
+        onProgress?.("removing-bg", 35 + Math.round(ratio * 48))
       }
     },
   })
 
-  onProgress?.("saving", 92)
-  const dims = await measureImageDimensions(cutoutBlob)
+  onProgress?.("trimming-halo", 86)
+  const refined = await refineCutoutTrimWhiteHaloAndCrop(rawCutoutBlob)
+
+  onProgress?.("saving", 94)
   await saveCachedCutout({
     cacheKey: cleanUrl,
     imageUrl: cleanUrl,
     productName,
-    width: dims.width,
-    height: dims.height,
-    blob: cutoutBlob,
+    width: refined.width,
+    height: refined.height,
+    blob: refined.blob,
+    haloTrimmed: true,
     updatedAt: Date.now(),
   })
 
   onProgress?.("ready", 100)
   return {
-    objectUrl: URL.createObjectURL(cutoutBlob),
-    blob: cutoutBlob,
+    objectUrl: URL.createObjectURL(refined.blob),
+    blob: refined.blob,
     fromCache: false,
-    width: dims.width,
-    height: dims.height,
+    width: refined.width,
+    height: refined.height,
+  }
+}
+
+export interface AiTryOnSubmitResult {
+  ok: boolean
+  status: number
+  resultImageUrl?: string
+  provider?: string
+  message: string
+}
+
+/**
+ * Submits hands-free or manual captured photo + garment image to Quân's Backend AI Virtual Try-On Portal (`POST /api/ar/try-on`).
+ * Uses a 65s request timeout per candidate backend to accommodate Fashn.ai / Replicate IDM-VTON inference latency.
+ */
+export async function submitAiTryOnRequest(params: {
+  personImageDataUrl: string
+  garmentImageUrl: string
+  productName?: string
+  category?: string
+  userId?: string
+}): Promise<AiTryOnSubmitResult> {
+  const customEndpoint = String(
+    ((import.meta as any).env?.VITE_AI_TRYON_ENDPOINT as string) || ""
+  ).trim()
+  const session = getStoredAuthSession()
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  }
+  if (session?.token) {
+    headers.Authorization = `Bearer ${session.token}`
+  }
+
+  const candidateUrls = customEndpoint
+    ? [customEndpoint]
+    : getCandidateApiBases().map((base) => `${base}/api/ar/try-on`)
+
+  let lastStatus = 0
+  let lastMessage = "Không thể kết nối tới cổng AI Try-On (/api/ar/try-on)."
+
+  for (const url of candidateUrls) {
+    const controller = new AbortController()
+    const timeoutMs = url.includes("localhost") ? 65000 : 65000
+    const timer =
+      typeof window !== "undefined"
+        ? window.setTimeout(() => controller.abort(), timeoutMs)
+        : 0
+
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify({
+          personImage: params.personImageDataUrl,
+          garmentImageUrl: params.garmentImageUrl,
+          garmentImage: params.garmentImageUrl,
+          garmentUrl: params.garmentImageUrl,
+          garmentDescription: params.productName || "Fashion garment",
+          category: params.category || "tops",
+          userId: params.userId || session?.user?.id || "guest",
+        }),
+      })
+
+      lastStatus = res.status
+      const json = await res.json().catch(() => null)
+      const img =
+        json?.resultImageUrl ||
+        json?.data?.resultImageUrl ||
+        json?.imageUrl ||
+        json?.data?.imageUrl ||
+        json?.dataUrl ||
+        json?.data?.dataUrl
+
+      if (res.ok && img) {
+        return {
+          ok: true,
+          status: res.status,
+          resultImageUrl: img,
+          provider: json?.provider || json?.data?.provider || "ai-vton",
+          message:
+            json?.message || "Đã tạo ảnh AI Try-On ôm sát body thật thành công!",
+        }
+      }
+
+      lastMessage = json?.message || `HTTP ${res.status}`
+      if (res.status !== 404 && res.status >= 400 && res.status < 500) {
+        break
+      }
+    } catch (err) {
+      lastMessage =
+        err instanceof Error
+          ? err.message
+          : "Mạng gián đoạn khi gọi AI Try-On."
+    } finally {
+      if (timer) window.clearTimeout(timer)
+    }
+  }
+
+  return {
+    ok: false,
+    status: lastStatus,
+    message: lastMessage,
   }
 }
 

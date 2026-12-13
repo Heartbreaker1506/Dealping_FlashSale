@@ -5,9 +5,12 @@ interface BePingVisorProps {
   isSpeaking: boolean
   audioBarsRef: React.MutableRefObject<number[]>
   onTap?: () => void
+  onToggleGreetingVoice?: () => void
   size?: "mobile" | "desktop"
   className?: string
   dimmed?: boolean
+  greetingText?: string | null
+  onDismissGreeting?: () => void
 }
 
 /**
@@ -20,9 +23,12 @@ export function BePingVisor({
   isSpeaking,
   audioBarsRef,
   onTap,
+  onToggleGreetingVoice,
   size = "desktop",
   className = "",
   dimmed = false,
+  greetingText,
+  onDismissGreeting,
 }: BePingVisorProps) {
   const [tilt, setTilt] = useState({ rx: 0, ry: 0 })
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -139,6 +145,50 @@ export function BePingVisor({
       } ${className}`}
       style={{ perspective: "900px" }}
     >
+      {/* Proactive Greeting Speech Bubble right above Bé Ping's head */}
+      {greetingText && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`relative z-40 mb-1.5 max-w-[295px] glass-card-3d glass-card-3d-cyan rounded-2xl px-3.5 py-2 text-left shadow-xl animate-fade-in cursor-default ${
+            isDesktop
+              ? "lg:absolute lg:-top-7 lg:left-[58%] lg:w-[270px] lg:mb-0"
+              : ""
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-[11px] sm:text-[11.5px] font-semibold text-white leading-snug">
+              {greetingText}
+            </p>
+            {onDismissGreeting && (
+              <button
+                type="button"
+                onClick={onDismissGreeting}
+                aria-label="Đóng lời chào"
+                className="text-slate-300 hover:text-white text-xs font-bold leading-none px-1 shrink-0 cursor-pointer"
+              >
+                ✕
+              </button>
+            )}
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onToggleGreetingVoice || onTap}
+              className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border transition cursor-pointer ${
+                isSpeaking
+                  ? "bg-rose-500/25 border-rose-300/50 text-rose-100"
+                  : "bg-cyan-400/20 border-cyan-300/45 text-cyan-100 hover:bg-cyan-400/30"
+              }`}
+            >
+              {isSpeaking ? "■ Dừng đọc" : "🔊 Nghe Bé Ping"}
+            </button>
+          </div>
+          {/* Bubble Tail pointing cleanly toward Bé Ping's hat */}
+          <div className="hidden lg:block absolute -bottom-1.5 left-5 w-3 h-3 rotate-45 bg-[#192848]/90 border-r border-b border-cyan-300/45" />
+          <div className="lg:hidden absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3 h-3 rotate-45 bg-[#192848]/90 border-r border-b border-cyan-300/45" />
+        </div>
+      )}
+
       {/* Ambient Radial Halo behind transparent mascot */}
       <div
         className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none blur-2xl transition-all duration-500 ${

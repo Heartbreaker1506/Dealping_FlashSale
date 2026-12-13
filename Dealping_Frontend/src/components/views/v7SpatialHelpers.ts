@@ -226,23 +226,5 @@ export function buildDrumSlotOptions(
     }
   }
 
-  return [
-    describe(slot1, 1),
-    describe(slot2, 2),
-    describe(slot3, 3),
-    {
-      slotNum: 4,
-      label: "Slot 04",
-      desc: "Mở rộng sắp ra mắt",
-      link: "",
-      isLocked: true,
-    },
-    {
-      slotNum: 5,
-      label: "Slot 05",
-      desc: "Mở rộng sắp ra mắt",
-      link: "",
-      isLocked: true,
-    },
-  ]
+  return [describe(slot1, 1), describe(slot2, 2), describe(slot3, 3)]
 }

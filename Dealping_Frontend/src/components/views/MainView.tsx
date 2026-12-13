@@ -5,8 +5,10 @@ import { ARTryOnProduct } from "../modals/ARTryOnModal"
 import { InspectPrefillHint, SlotItemState } from "../../hooks/useTrackingSlots"
 import {
   handleImageErrorWithProxy,
+  openBuyLinkAndTrackCashback,
   preloadBackgroundRemoval,
   pricingService,
+  trackingApiService,
   urlParserService,
 } from "../../services"
 import { BePingVisor, useBePingVoice } from "../mascot"
@@ -66,13 +68,19 @@ interface MainViewProps {
   onRestartTutorial?: () => void
   onOpenAIChat?: () => void
   onOpenARModal?: (product: ARTryOnProduct | null, slotNum?: number) => void
+  onOpenWallet?: () => void
   externalInspectRequest?: {
     slotNum: number
     url: string
     prefill?: InspectPrefillHint
     nonce: number
   } | null
+  justLoggedInNonce?: number
+  authDisplayName?: string
 }
+
+const PROACTIVE_GREETING_TEXT =
+  "Chào bạn, hôm nay DealPing tìm món gì cho bạn nhé? Dán link món đồ ở dưới để soi giá hôm nay nè!"
 
 type FeaturePillar = "history" | "cashback" | "wardrobe"
 
@@ -95,7 +103,10 @@ export function MainView({
   onCloseBumpSheet,
   onOpenAIChat,
   onOpenARModal,
+  onOpenWallet,
   externalInspectRequest,
+  justLoggedInNonce = 0,
+  authDisplayName,
 }: MainViewProps) {
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1024 : true
@@ -104,7 +115,14 @@ export function MainView({
   const [selectedSlotIdx, setSelectedSlotIdx] = useState(0)
   const [isWheelOpen, setIsWheelOpen] = useState(false)
   const [controlModalSlot, setControlModalSlot] = useState<number | null>(null)
+  const [showGreetingBubble, setShowGreetingBubble] = useState(true)
+  const [greetingText, setGreetingText] = useState(() =>
+    authDisplayName
+      ? `Chào ${authDisplayName}, hôm nay DealPing tìm món gì cho bạn nhé? Dán link món đồ ở dưới để soi giá hôm nay nè!`
+      : PROACTIVE_GREETING_TEXT
+  )
   const handledInspectNonceRef = useRef<number>(0)
+  const handledLoginNonceRef = useRef<number>(0)
 
   const {
     isSpeaking,
@@ -150,6 +168,38 @@ export function MainView({
       externalInspectRequest.prefill
     )
   }, [externalInspectRequest])
+
+  // Proactive greeting popup + voice right after signing in with Google or signing out
+  useEffect(() => {
+    if (!authDisplayName) {
+      setGreetingText(PROACTIVE_GREETING_TEXT)
+    }
+    if (!justLoggedInNonce || justLoggedInNonce <= handledLoginNonceRef.current) {
+      return
+    }
+    handledLoginNonceRef.current = justLoggedInNonce
+    const prefix = authDisplayName ? `Chào ${authDisplayName}` : "Chào bạn"
+    const msg = `${prefix}, hôm nay DealPing tìm món gì cho bạn nhé? Dán link món đồ ở dưới để soi giá hôm nay nè!`
+    setGreetingText(msg)
+    setShowGreetingBubble(true)
+    speakWithLipSync(
+      msg,
+      "Hôm nay DealPing tìm món gì cho bạn nhé?",
+      "Đã đăng nhập • Dán link bên dưới hoặc chạm Bé Ping để dừng"
+    )
+  }, [justLoggedInNonce, authDisplayName, speakWithLipSync])
+
+  const handleToggleGreetingVoice = () => {
+    if (isSpeaking) {
+      stopSpeaking()
+      return
+    }
+    speakWithLipSync(
+      greetingText,
+      "Hôm nay bạn cần mua món gì?",
+      "Đang phát giọng nói AI • Chạm lại Bé Ping để dừng"
+    )
+  }
 
   const drumSlots = useMemo(
     () => buildDrumSlotOptions(slot1, slot2, slot3),
@@ -223,16 +273,6 @@ export function MainView({
     explicitUrl?: string,
     prefillProduct?: InspectPrefillHint
   ) => {
-    if (!explicitSlotNum && selectedSlotOption.slotNum > 3) {
-      setSelectedSlotIdx(0)
-      setIsWheelOpen(false)
-      speakWithLipSync(
-        "Slot mở rộng sắp ra mắt! Mình đã chuyển về Slot 01 sẵn sàng cho bạn rồi nhé.",
-        "Đã chuyển sang Slot 01!"
-      )
-      return
-    }
-
     const targetSlotNum = explicitSlotNum ?? mappedRealSlotNum
     const rawInput = (explicitUrl ?? getSlotByNum(targetSlotNum).input).trim()
     setIsWheelOpen(false)
@@ -279,22 +319,8 @@ export function MainView({
     }
 
     if (feat === "cashback") {
-      if (analytics.hasProduct && analytics.buyUrl) {
-        const cbFormatted =
-          analytics.cashbackAmount > 0
-            ? pricingService.formatVND(analytics.cashbackAmount)
-            : `${analytics.cashbackRatePct}%`
-        speakWithLipSync(
-          `Đơn hàng này được hoàn tiền cộng ${analytics.cashbackRatePct} phần trăm, tương đương ${cbFormatted}. Đang mở trang mua hàng cho bạn!`,
-          `Hoàn tiền +${analytics.cashbackRatePct}% (${cbFormatted}) — Đang mở sàn mua hàng!`
-        )
-        window.open(analytics.buyUrl, "_blank", "noopener,noreferrer")
-      } else {
-        speakWithLipSync(
-          `Hãy dán link và bấm Soi Giá trước để mình tính hoàn tiền cộng ${analytics.cashbackRatePct} phần trăm và mở link mua hàng nhé!`,
-          `Dán link & Soi Giá để mở link nhận hoàn tiền +${analytics.cashbackRatePct}%!`
-        )
-      }
+      stopSpeaking()
+      onOpenWallet?.()
       return
     }
 
@@ -368,8 +394,11 @@ export function MainView({
             <BePingVisor
               isSpeaking={isSpeaking}
               audioBarsRef={audioBarsRef}
-              onTap={triggerWelcomeSpeech}
+              onTap={showGreetingBubble ? handleToggleGreetingVoice : triggerWelcomeSpeech}
+              onToggleGreetingVoice={handleToggleGreetingVoice}
               size="mobile"
+              greetingText={showGreetingBubble ? greetingText : null}
+              onDismissGreeting={() => setShowGreetingBubble(false)}
             />
 
             <p className="mt-3 text-sm font-bold text-white drop-shadow-[0_2px_10px_rgba(8,145,178,0.45)] text-center tracking-tight px-3 transition-all">
@@ -643,7 +672,7 @@ export function MainView({
                         lại (+{analytics.cashbackRatePct}%)
                       </p>
                       <p className="text-[10px] text-slate-400 mt-0.5">
-                        Bấm để mở ngay link mua hàng →
+                        Bấm để mở Ví Hoàn Tiền & lịch sử đơn →
                       </p>
                     </>
                   ) : (
@@ -652,7 +681,7 @@ export function MainView({
                         Hoàn +5% giá trị đơn hàng
                       </p>
                       <p className="text-[10px] text-slate-400 mt-0.5">
-                        Soi Giá xong bấm để mở link mua
+                        Bấm để xem Ví Hoàn Tiền theo tài khoản →
                       </p>
                     </>
                   )}
@@ -685,8 +714,11 @@ export function MainView({
                 <BePingVisor
                   isSpeaking={isSpeaking}
                   audioBarsRef={audioBarsRef}
-                  onTap={triggerWelcomeSpeech}
+                  onTap={showGreetingBubble ? handleToggleGreetingVoice : triggerWelcomeSpeech}
+                  onToggleGreetingVoice={handleToggleGreetingVoice}
                   size="desktop"
+                  greetingText={showGreetingBubble ? greetingText : null}
+                  onDismissGreeting={() => setShowGreetingBubble(false)}
                 />
 
                 <h3 className="mt-3 text-base font-bold text-white tracking-tight glass-pill-3d px-5 py-1.5 rounded-full max-w-xl truncate">
@@ -821,7 +853,12 @@ export function MainView({
         }}
         onOpenStore={() => {
           if (modalAnalytics.buyUrl) {
-            window.open(modalAnalytics.buyUrl, "_blank", "noopener,noreferrer")
+            void openBuyLinkAndTrackCashback({
+              buyUrl: modalAnalytics.buyUrl,
+              productName: modalAnalytics.name,
+              cashbackAmount: modalAnalytics.cashbackAmount,
+              userId: trackingApiService.getUserId(),
+            })
           }
         }}
         onChangeProduct={() => {

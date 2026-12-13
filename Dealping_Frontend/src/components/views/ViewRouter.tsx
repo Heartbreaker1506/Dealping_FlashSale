@@ -109,12 +109,15 @@ interface ViewRouterProps {
   onBlockedFeedbackClick: () => void
   onOpenAIChat?: () => void
   onOpenARModal?: (product: ARTryOnProduct | null, slotNum?: number) => void
+  onOpenWallet?: () => void
   externalInspectRequest?: {
     slotNum: number
     url: string
     prefill?: InspectPrefillHint
     nonce: number
   } | null
+  justLoggedInNonce?: number
+  authDisplayName?: string
 }
 
 export function ViewRouter({
@@ -183,7 +186,10 @@ export function ViewRouter({
   onBlockedFeedbackClick,
   onOpenAIChat,
   onOpenARModal,
+  onOpenWallet,
   externalInspectRequest,
+  justLoggedInNonce,
+  authDisplayName,
 }: ViewRouterProps) {
   switch (view) {
     case "onboarding":
@@ -285,7 +291,10 @@ export function ViewRouter({
           onRestartTutorial={onRestartTutorial}
           onOpenAIChat={onOpenAIChat}
           onOpenARModal={onOpenARModal}
+          onOpenWallet={onOpenWallet}
           externalInspectRequest={externalInspectRequest}
+          justLoggedInNonce={justLoggedInNonce}
+          authDisplayName={authDisplayName}
         />
       )
 

@@ -9,18 +9,26 @@ import {
   RotateCcw,
   ShoppingBag,
   Sparkles,
+  Timer,
   Upload,
   X,
 } from "lucide-react"
 import {
   ArCutoutStage,
   CutoutRecord,
+  PlaybackHandle,
   cutProductImageWithCache,
+  fetchTtsDataUrl,
   getProxiedImageUrl,
   handleImageErrorWithProxy,
   listCachedCutouts,
+  openBuyLinkAndTrackCashback,
+  playTtsAudioDataUrl,
   preloadBackgroundRemoval,
   pricingService,
+  submitAiTryOnRequest,
+  trackingApiService,
+  unlockSharedAudioContext,
 } from "../../services"
 
 export interface ARTryOnProduct {
@@ -42,6 +50,7 @@ interface ARTryOnModalProps {
 interface PoseSmoothingState {
   hasPose: boolean
   hasHips: boolean
+  framedForHandsFree: boolean
   cx: number
   cy: number
   widthPx: number
@@ -75,7 +84,7 @@ const DEFAULT_DEMO_GARMENT =
         fill="url(#t)" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
       <path d="M126 42 Q160 72 194 42" fill="none" stroke="#0f172a" stroke-width="5" opacity="0.45"/>
       <text x="160" y="190" font-family="system-ui,sans-serif" font-size="22" font-weight="900" fill="#ffffff" text-anchor="middle" opacity="0.92">DEALPING</text>
-      <text x="160" y="216" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#e0f2fe" text-anchor="middle" opacity="0.85">3D AR DEMO FIT</text>
+      <text x="160" y="216" font-family="system-ui,sans-serif" font-size="13" font-weight="700" fill="#e0f2fe" text-anchor="middle" opacity="0.85">DEALPING 3D AR</text>
     </svg>`
   )
 
@@ -83,8 +92,9 @@ const STAGE_LABELS: Record<ArCutoutStage, string> = {
   "cache-hit": "⚡ Đã tải từ IndexedDB Cache",
   fetching: "🌐 Đang tải ảnh qua Proxy CORS...",
   "removing-bg": "✂️ AI đang tách nền trực tiếp...",
+  "trimming-halo": "✨ Đang gọt viền trắng & căn cổ áo...",
   saving: "💾 Đang lưu vào Tủ Đồ Cache...",
-  ready: "✅ Đã tách nền PNG trong suốt",
+  ready: "✅ Đã tách nền sạch & neo cổ áo!",
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -93,7 +103,7 @@ function lerp(a: number, b: number, t: number): number {
 
 /**
  * Shared torso fit solver from MediaPipe Pose landmarks [11, 12] (shoulders) & [23, 24] (hips).
- * Works identically for live webcam frames (VIDEO) and uploaded portrait photos (IMAGE).
+ * Anchors collar pivot strictly at shoulder midpoint (ls+rs)/2 so neckline never slides to the waist.
  */
 function computeTorsoPoseFromLandmarks(
   lm: Array<{ x: number; y: number; visibility?: number }>,
@@ -129,14 +139,15 @@ function computeTorsoPoseFromLandmarks(
     angle = angle > 0 ? angle - Math.PI : angle + Math.PI
   }
 
-  let targetWidthPx = Math.min(w * 0.96, Math.max(110, shoulderSpanPx * 1.72))
+  let targetWidthPx = Math.min(w * 0.96, Math.max(115, shoulderSpanPx * 1.66))
   let targetHeightPx = targetWidthPx * 1.24
-  let targetCx = shoulderMidX
-  let targetCy = shoulderMidY + (targetHeightPx * 0.4) / h
+  const targetCx = shoulderMidX
+  const targetCy = shoulderMidY
 
+  let hipMidY = shoulderMidY + 0.35
   if (hasHips && lh && rh) {
     const hipMidX = (lh[0] + rh[0]) / 2
-    const hipMidY = (lh[1] + rh[1]) / 2
+    hipMidY = (lh[1] + rh[1]) / 2
     const hipSpanPx = Math.hypot((lh[0] - rh[0]) * w, (lh[1] - rh[1]) * h)
     const torsoLenPx = Math.hypot(
       (hipMidX - shoulderMidX) * w,
@@ -144,22 +155,37 @@ function computeTorsoPoseFromLandmarks(
     )
     targetWidthPx = Math.min(
       w * 0.96,
-      Math.max(shoulderSpanPx * 1.72, hipSpanPx * 1.85, torsoLenPx * 0.72)
+      Math.max(shoulderSpanPx * 1.66, hipSpanPx * 1.82, torsoLenPx * 0.7)
     )
     targetHeightPx = Math.min(
       h * 0.92,
-      Math.max(shoulderSpanPx * 1.35, torsoLenPx * 1.26)
+      Math.max(shoulderSpanPx * 1.25, torsoLenPx * 1.18)
     )
-    targetCx = lerp(shoulderMidX, hipMidX, 0.45)
-    targetCy = lerp(shoulderMidY, hipMidY, 0.47)
   }
+
+  const inBox = (pt?: [number, number]) =>
+    Boolean(pt && pt[0] > 0.06 && pt[0] < 0.94 && pt[1] > 0.05 && pt[1] < 0.94)
+  const framedForHandsFree = Boolean(
+    hasHips &&
+      (lm[11].visibility ?? 0) > 0.42 &&
+      (lm[12].visibility ?? 0) > 0.42 &&
+      (lm[23]?.visibility ?? 0) > 0.4 &&
+      (lm[24]?.visibility ?? 0) > 0.4 &&
+      inBox(ls) &&
+      inBox(rs) &&
+      inBox(lh) &&
+      inBox(rh) &&
+      hipMidY > shoulderMidY + 0.12 &&
+      targetWidthPx < w * 0.86
+  )
 
   const smooth = Boolean(prev?.hasPose)
   return {
     hasPose: true,
     hasHips,
-    cx: smooth && prev ? lerp(prev.cx, targetCx, 0.3) : targetCx,
-    cy: smooth && prev ? lerp(prev.cy, targetCy, 0.3) : targetCy,
+    framedForHandsFree,
+    cx: smooth && prev ? lerp(prev.cx, targetCx, 0.32) : targetCx,
+    cy: smooth && prev ? lerp(prev.cy, targetCy, 0.32) : targetCy,
     widthPx: smooth && prev ? lerp(prev.widthPx, targetWidthPx, 0.28) : targetWidthPx,
     heightPx: smooth && prev ? lerp(prev.heightPx, targetHeightPx, 0.28) : targetHeightPx,
     angle: smooth && prev ? lerp(prev.angle, angle, 0.26) : angle,
@@ -188,12 +214,16 @@ export function ARTryOnModal({
   const poseStateRef = useRef<PoseSmoothingState>({
     hasPose: false,
     hasHips: false,
+    framedForHandsFree: false,
     cx: 0.5,
-    cy: 0.46,
+    cy: 0.3,
     widthPx: 270,
     heightPx: 320,
     angle: 0,
   })
+  const voiceHandleRef = useRef<PlaybackHandle | null>(null)
+  const lastNudgeAtRef = useRef<number>(0)
+  const stableFrameSinceRef = useRef<number | null>(null)
 
   const [cutoutUrl, setCutoutUrl] = useState<string>("")
   const [cutoutStatus, setCutoutStatus] = useState<string>(
@@ -212,7 +242,7 @@ export function ARTryOnModal({
   const [showSkeletonOverlay, setShowSkeletonOverlay] = useState<boolean>(true)
 
   const [activeProductTitle, setActiveProductTitle] = useState<string>(
-    "Áo Thun Mẫu Demo AR"
+    "Mẫu Áo 3D Chuẩn Form"
   )
   const [activeImageUrl, setActiveImageUrl] = useState<string>("")
 
@@ -225,6 +255,14 @@ export function ARTryOnModal({
   >("idle")
   const [poseLocked, setPoseLocked] = useState<boolean>(false)
   const [hipsLocked, setHipsLocked] = useState<boolean>(false)
+  const [handsFreeReady, setHandsFreeReady] = useState<boolean>(false)
+  const [handsFreeMode, setHandsFreeMode] = useState<boolean>(false)
+  const [countdownSec, setCountdownSec] = useState<number | null>(null)
+  const [aiTryOnLoading, setAiTryOnLoading] = useState<boolean>(false)
+  const [aiTryOnResultUrl, setAiTryOnResultUrl] = useState<string | null>(null)
+  const [aiTryOnProvider, setAiTryOnProvider] = useState<string | null>(null)
+  const [showAiTryOnResult, setShowAiTryOnResult] = useState<boolean>(false)
+  const [aiTryOnNotice, setAiTryOnNotice] = useState<string | null>(null)
   const [portraitUrl, setPortraitUrl] = useState<string>("")
 
   // Manual fine-tuning controls for exact fitting
@@ -250,6 +288,10 @@ export function ARTryOnModal({
   // Sync incoming product when modal opens or product changes
   useEffect(() => {
     if (!isOpen) return
+    setAiTryOnResultUrl(null)
+    setAiTryOnProvider(null)
+    setShowAiTryOnResult(false)
+    setAiTryOnNotice(null)
     if (product?.imageUrl) {
       setActiveImageUrl(product.imageUrl)
       setActiveProductTitle(product.productName || "Sản phẩm DealPing")
@@ -257,7 +299,7 @@ export function ARTryOnModal({
     }
     setActiveImageUrl("")
     setActiveProductTitle(
-      product?.productName || "Áo Thun DealPing Demo (Dán link để thử món thật)"
+      product?.productName || "Chọn ảnh sản phẩm hoặc tải ảnh áo đơn để thử AR"
     )
   }, [isOpen, product])
 
@@ -271,7 +313,7 @@ export function ARTryOnModal({
     const runCutout = async () => {
       if (!activeImageUrl) {
         setCutoutUrl(DEFAULT_DEMO_GARMENT)
-        setCutoutStatus("Đang dùng áo mẫu Demo (dán link hoặc tải ảnh để thử món thật)")
+        setCutoutStatus("Đang dùng áo mẫu 3D (chọn ảnh sản phẩm hoặc tải ảnh áo đơn để mặc thử)")
         setCutoutProgress(100)
         setCutoutError(null)
         setFromCache(false)
@@ -426,6 +468,31 @@ export function ARTryOnModal({
     }
   }, [portraitUrl])
 
+  const stopVoiceNudge = useCallback(() => {
+    if (voiceHandleRef.current) {
+      voiceHandleRef.current.stop()
+      voiceHandleRef.current = null
+    }
+  }, [])
+
+  const speakHandsFreeCue = useCallback(
+    async (text: string) => {
+      try {
+        stopVoiceNudge()
+        const url = await fetchTtsDataUrl(text)
+        const handle = await playTtsAudioDataUrl(url, {
+          onEnd: () => {
+            voiceHandleRef.current = null
+          },
+        })
+        voiceHandleRef.current = handle
+      } catch {
+        // Silent fallback if TTS unavailable
+      }
+    },
+    [stopVoiceNudge]
+  )
+
   const stopCameraAndLandmarker = useCallback(() => {
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current)
@@ -449,18 +516,29 @@ export function ARTryOnModal({
     setCameraActive(false)
     setPoseLocked(false)
     setHipsLocked(false)
+    setHandsFreeReady(false)
+    setHandsFreeMode(false)
+    setCountdownSec(null)
     setPoseStatus("idle")
   }, [])
 
   useEffect(() => {
     if (!isOpen) {
+      stopVoiceNudge()
       stopCameraAndLandmarker()
+      setAiTryOnResultUrl(null)
+      setAiTryOnProvider(null)
+      setShowAiTryOnResult(false)
+      setAiTryOnNotice(null)
     }
-  }, [isOpen, stopCameraAndLandmarker])
+  }, [isOpen, stopCameraAndLandmarker, stopVoiceNudge])
 
   useEffect(() => {
-    return () => stopCameraAndLandmarker()
-  }, [stopCameraAndLandmarker])
+    return () => {
+      stopVoiceNudge()
+      stopCameraAndLandmarker()
+    }
+  }, [stopCameraAndLandmarker, stopVoiceNudge])
 
   const initPoseLandmarker = useCallback(async () => {
     setPoseStatus("loading-model")
@@ -642,11 +720,14 @@ export function ARTryOnModal({
               poseStateRef.current = nextPose
               setPoseLocked(true)
               setHipsLocked(nextPose.hasHips)
+              setHandsFreeReady(nextPose.framedForHandsFree)
             } else {
               poseStateRef.current.hasPose = false
               poseStateRef.current.hasHips = false
+              poseStateRef.current.framedForHandsFree = false
               setPoseLocked(false)
               setHipsLocked(false)
+              setHandsFreeReady(false)
             }
           } catch {
             // Keep smooth previous frame if detector hiccups
@@ -729,24 +810,24 @@ export function ARTryOnModal({
         ctx.restore()
       }
 
-      // Draw transparent garment PNG auto-fitted to shoulder + hip torso box
+      // Draw transparent garment PNG anchored directly from collarbone midpoint (ls+rs)/2 down to hips
       const gImg = garmentImgRef.current
       if (gImg && gImg.width > 0 && gImg.height > 0) {
         const useTrackedPose = pose.hasPose && isPoseBodyActive
-        const baseCx = (useTrackedPose ? pose.cx : 0.5) * w
-        const baseCy = (useTrackedPose ? pose.cy : 0.48) * h
+        const baseCollarX = (useTrackedPose ? pose.cx : 0.5) * w
+        const baseCollarY = (useTrackedPose ? pose.cy : 0.3) * h
         const baseW = useTrackedPose ? pose.widthPx : w * 0.54
 
         const naturalH = baseW * (gImg.height / gImg.width)
         const fittedH =
           useTrackedPose && pose.hasHips
-            ? lerp(naturalH, pose.heightPx, 0.62)
+            ? lerp(naturalH, pose.heightPx, 0.58)
             : naturalH
 
         const drawW = baseW * userScale
         const drawH = fittedH * userScale
-        const drawX = baseCx + offsetX * (w * 0.4)
-        const drawY = baseCy + offsetY * (h * 0.4)
+        const drawX = baseCollarX + offsetX * (w * 0.38)
+        const drawY = baseCollarY + offsetY * (h * 0.35)
         const angleRad =
           (useTrackedPose ? pose.angle : 0) + (rotationDeg * Math.PI) / 180
 
@@ -756,7 +837,8 @@ export function ARTryOnModal({
         ctx.rotate(angleRad)
         ctx.shadowColor = "rgba(0, 0, 0, 0.45)"
         ctx.shadowBlur = 18
-        ctx.drawImage(gImg, -drawW / 2, -drawH / 2, drawW, drawH)
+        // Anchor top collarbone edge slightly above shoulder line (-4% of height) so collar never slides down
+        ctx.drawImage(gImg, -drawW / 2, -drawH * 0.04, drawW, drawH)
         ctx.restore()
       }
 
@@ -783,7 +865,135 @@ export function ARTryOnModal({
     opacityPct,
   ])
 
+  const captureCleanVideoPortrait = useCallback((): string | null => {
+    const video = videoRef.current
+    if (!video || video.readyState < 2) return null
+    const off = document.createElement("canvas")
+    off.width = 540
+    off.height = 720
+    const oCtx = off.getContext("2d")
+    if (!oCtx) return null
+    const vw = video.videoWidth || 540
+    const vh = video.videoHeight || 720
+    const scale = Math.max(540 / vw, 720 / vh)
+    const dw = vw * scale
+    const dh = vh * scale
+    if (facingMode === "user") {
+      oCtx.translate(540, 0)
+      oCtx.scale(-1, 1)
+    }
+    oCtx.drawImage(video, (540 - dw) / 2, (720 - dh) / 2, dw, dh)
+    return off.toDataURL("image/jpeg", 0.92)
+  }, [facingMode])
+
+  const runAiTryOnPipeline = useCallback(
+    async (personImageDataUrl: string) => {
+      if (!activeImageUrl || activeImageUrl.startsWith("data:image/svg")) {
+        setAiTryOnNotice(
+          "Vui lòng chọn 1 ảnh áo Shopee hoặc tải ảnh áo đơn lên trước khi gửi AI Try-On — đang giữ ảnh 3D AR tại máy."
+        )
+        return
+      }
+
+      setAiTryOnLoading(true)
+      setAiTryOnResultUrl(null)
+      setShowAiTryOnResult(false)
+      setAiTryOnNotice(null)
+
+      const res = await submitAiTryOnRequest({
+        personImageDataUrl,
+        garmentImageUrl: activeImageUrl,
+        productName: activeProductTitle,
+        category: "tops",
+        userId: trackingApiService.getUserId(),
+      })
+
+      setAiTryOnLoading(false)
+      if (res.ok && res.resultImageUrl) {
+        setAiTryOnResultUrl(res.resultImageUrl)
+        setAiTryOnProvider(res.provider || "ai-vton")
+        setShowAiTryOnResult(true)
+        setAiTryOnNotice("✨ Ảnh AI Try-On ôm sát body thật đã sẵn sàng!")
+      } else {
+        setAiTryOnNotice(res.message)
+      }
+    },
+    [activeImageUrl, activeProductTitle]
+  )
+
+  const handleRunManualAiTryOn = useCallback(async () => {
+    const rawPhoto = portraitUrl || captureCleanVideoPortrait()
+    if (!rawPhoto) {
+      setAiTryOnNotice(
+        "Vui lòng bấm 'Bật Cam AR' hoặc 'Tải Ảnh' trước khi chạy Mặc Thử AI Siêu Thực."
+      )
+      return
+    }
+    await runAiTryOnPipeline(rawPhoto)
+  }, [portraitUrl, captureCleanVideoPortrait, runAiTryOnPipeline])
+
+  const executeHandsFreeCaptureAndAiTryOn = useCallback(async () => {
+    const rawPhoto = captureCleanVideoPortrait()
+    setHandsFreeMode(false)
+    setCountdownSec(null)
+    stopCameraAndLandmarker()
+    if (!rawPhoto) return
+
+    setPortraitUrl(rawPhoto)
+    await runAiTryOnPipeline(rawPhoto)
+  }, [captureCleanVideoPortrait, runAiTryOnPipeline, stopCameraAndLandmarker])
+
+  // Hands-free frame evaluator: nudges user to step back until shoulders+hips fit cleanly for 1.5s, then starts 3-2-1
+  useEffect(() => {
+    if (!handsFreeMode || !cameraActive || countdownSec !== null) return
+
+    const checkInterval = window.setInterval(() => {
+      if (poseStateRef.current.framedForHandsFree) {
+        if (stableFrameSinceRef.current === null) {
+          stableFrameSinceRef.current = Date.now()
+        } else if (Date.now() - stableFrameSinceRef.current >= 1500) {
+          stableFrameSinceRef.current = null
+          setCountdownSec(3)
+          void speakHandsFreeCue("Vừa khung rồi, chuẩn bị ba, hai, một!")
+        }
+      } else {
+        stableFrameSinceRef.current = null
+        if (Date.now() - lastNudgeAtRef.current >= 7000) {
+          lastNudgeAtRef.current = Date.now()
+          void speakHandsFreeCue(
+            "Bạn lùi ra sau một chút cho đủ khung hình nhé"
+          )
+        }
+      }
+    }, 180)
+
+    return () => window.clearInterval(checkInterval)
+  }, [handsFreeMode, cameraActive, countdownSec, speakHandsFreeCue])
+
+  // 3 -> 2 -> 1 -> Capture timer
+  useEffect(() => {
+    if (countdownSec === null) return
+    if (countdownSec <= 0) {
+      void executeHandsFreeCaptureAndAiTryOn()
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setCountdownSec((prev) => (prev !== null ? prev - 1 : null))
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [countdownSec, executeHandsFreeCaptureAndAiTryOn])
+
   const handleCaptureSnapshot = () => {
+    if (showAiTryOnResult && aiTryOnResultUrl) {
+      const link = document.createElement("a")
+      link.href = aiTryOnResultUrl
+      link.target = "_blank"
+      link.download = `dealping-ai-tryon-${Date.now()}.png`
+      link.click()
+      setSnapshotNotice("Đã tải ảnh AI Try-On siêu thực về máy!")
+      window.setTimeout(() => setSnapshotNotice(null), 2600)
+      return
+    }
     const canvas = canvasRef.current
     if (!canvas) return
     const dataUrl = canvas.toDataURL("image/png")
@@ -950,8 +1160,61 @@ export function ARTryOnModal({
                 ref={canvasRef}
                 width={540}
                 height={720}
-                className="w-full h-full object-cover"
+                className={`w-full h-full object-cover ${
+                  showAiTryOnResult && aiTryOnResultUrl ? "hidden" : "block"
+                }`}
               />
+
+              {showAiTryOnResult && aiTryOnResultUrl && (
+                <img
+                  src={aiTryOnResultUrl}
+                  alt={`Ảnh AI Try-On - ${activeProductTitle}`}
+                  className="w-full h-full object-contain bg-[#040711]"
+                />
+              )}
+
+              {/* Hands-free guidance & 3-2-1 countdown overlay */}
+              {handsFreeMode && cameraActive && (
+                <div className="absolute inset-0 pointer-events-none flex flex-col items-center justify-center z-20 p-4">
+                  {countdownSec !== null && countdownSec > 0 ? (
+                    <div className="w-24 h-24 rounded-full bg-cyan-400/25 border-2 border-cyan-300 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.6)] animate-pulse">
+                      <span className="text-5xl font-black text-white drop-shadow">
+                        {countdownSec}
+                      </span>
+                    </div>
+                  ) : (
+                    !handsFreeReady && (
+                      <div className="mt-auto mb-4 px-3.5 py-2 rounded-2xl bg-amber-500/85 text-slate-950 text-xs font-extrabold text-center shadow-lg">
+                        📏 Lùi ra xa chút để camera thấy đủ 2 vai & eo nhé!
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
+
+              {/* Cutout or AI Try-On Loading Overlay */}
+              {(isCutting || aiTryOnLoading) && (
+                <div className="absolute inset-0 bg-slate-950/80 backdrop-blur-md flex flex-col items-center justify-center p-5 text-center z-30">
+                  <Sparkles className="w-8 h-8 text-cyan-300 animate-spin mb-2" />
+                  <p className="text-xs font-extrabold text-white">
+                    {aiTryOnLoading
+                      ? "🤖 AI VTON (/api/ar/try-on) đang ghép áo ôm body thật..."
+                      : cutoutStatus}
+                  </p>
+                  {aiTryOnLoading ? (
+                    <p className="text-[11px] text-cyan-200/80 mt-1">
+                      Fashn.ai / IDM-VTON đang xử lý (15–45 giây)
+                    </p>
+                  ) : (
+                    <div className="w-48 h-1.5 rounded-full bg-white/10 mt-2.5 overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
+                        style={{ width: `${cutoutProgress}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Live Tracking Status Badge */}
               <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
@@ -1035,45 +1298,130 @@ export function ARTryOnModal({
               </p>
             )}
 
+            {aiTryOnNotice && (
+              <div className="mt-2 w-full px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-between gap-2 text-[11px] text-cyan-100">
+                <span>{aiTryOnNotice}</span>
+                {aiTryOnResultUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAiTryOnResult((v) => !v)}
+                    className="px-2 py-0.5 rounded bg-white/15 text-[10px] font-bold shrink-0 cursor-pointer"
+                  >
+                    {showAiTryOnResult
+                      ? "📷 Xem Live 3D AR"
+                      : `✨ Xem Kết Quả (${aiTryOnProvider || "AI"})`}
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Quick Stage Action Bar */}
-            <div className="mt-2.5 w-full grid grid-cols-3 gap-2">
+            <div className="mt-2.5 w-full grid grid-cols-2 sm:grid-cols-4 gap-2">
               {!cameraActive ? (
                 <button
                   type="button"
-                  onClick={() => void startCamera(facingMode)}
-                  className="py-2 px-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 text-slate-950 font-extrabold text-[11px] flex items-center justify-center gap-1.5 shadow-md active:scale-95 transition cursor-pointer"
+                  onClick={() => {
+                    setShowAiTryOnResult(false)
+                    setAiTryOnNotice(null)
+                    void startCamera(facingMode)
+                  }}
+                  className="py-2 px-2 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 text-slate-950 font-extrabold text-[11px] flex items-center justify-center gap-1 shadow-md active:scale-95 transition cursor-pointer"
                 >
                   <Camera className="w-3.5 h-3.5" />
-                  <span>Bật Camera AR</span>
+                  <span>Bật Cam AR</span>
                 </button>
               ) : (
                 <button
                   type="button"
-                  onClick={stopCameraAndLandmarker}
-                  className="py-2 px-2.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+                  onClick={() => {
+                    stopVoiceNudge()
+                    stopCameraAndLandmarker()
+                  }}
+                  className="py-2 px-2 rounded-xl bg-rose-500/20 border border-rose-400/40 text-rose-200 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>Tắt Camera</span>
+                  <span>Tắt Cam</span>
                 </button>
               )}
 
               <button
                 type="button"
-                onClick={() => portraitFileInputRef.current?.click()}
-                className="py-2 px-2.5 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-100 font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+                onClick={async () => {
+                  unlockSharedAudioContext()
+                  setShowAiTryOnResult(false)
+                  setAiTryOnNotice(null)
+                  if (handsFreeMode) {
+                    stopVoiceNudge()
+                    setHandsFreeMode(false)
+                    setCountdownSec(null)
+                    return
+                  }
+                  if (!cameraActive) {
+                    await startCamera("user")
+                  }
+                  stableFrameSinceRef.current = null
+                  lastNudgeAtRef.current = 0
+                  setHandsFreeMode(true)
+                }}
+                className={`py-2 px-2 rounded-xl border font-extrabold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition cursor-pointer ${
+                  handsFreeMode
+                    ? "bg-amber-400 text-slate-950 border-amber-300 shadow-lg"
+                    : "bg-violet-500/25 hover:bg-violet-500/35 border-violet-400/45 text-violet-100"
+                }`}
+              >
+                <Timer className="w-3.5 h-3.5" />
+                <span>{handsFreeMode ? "Hủy 3-2-1" : "Đứng xa tự chụp"}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAiTryOnResult(false)
+                  portraitFileInputRef.current?.click()
+                }}
+                className="py-2 px-2 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-slate-100 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition cursor-pointer"
               >
                 <ImagePlus className="w-3.5 h-3.5 text-cyan-300" />
-                <span>Tải Ảnh Người</span>
+                <span>Tải Ảnh</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleCaptureSnapshot}
-                className="py-2 px-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] flex items-center justify-center gap-1.5 active:scale-95 transition cursor-pointer"
+                className="py-2 px-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>Chụp Lưu PNG</span>
+                <span>Lưu PNG</span>
               </button>
+            </div>
+
+            {/* Direct AI Virtual Try-On Portal CTA + Toggle */}
+            <div className="mt-2 w-full flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={aiTryOnLoading}
+                onClick={() => void handleRunManualAiTryOn()}
+                className="flex-1 min-w-[200px] py-2 px-3 rounded-xl bg-gradient-to-r from-fuchsia-500/90 via-violet-500/90 to-cyan-400/90 hover:brightness-110 disabled:opacity-60 text-white font-extrabold text-[11px] flex items-center justify-center gap-1.5 shadow-md active:scale-[0.99] transition cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {aiTryOnLoading
+                    ? "Đang render ảnh mặc thật..."
+                    : "✨ Mặc Thử AI Siêu Thực (Fashn / IDM-VTON)"}
+                </span>
+              </button>
+
+              {aiTryOnResultUrl && (
+                <button
+                  type="button"
+                  onClick={() => setShowAiTryOnResult((v) => !v)}
+                  className="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 border border-cyan-400/40 text-cyan-200 font-bold text-[11px] cursor-pointer"
+                >
+                  {showAiTryOnResult
+                    ? "📷 Xem Live 3D AR"
+                    : `✨ Xem Kết Quả (${aiTryOnProvider || "AI"})`}
+                </button>
+              )}
             </div>
 
             <input
@@ -1371,7 +1719,12 @@ export function ARTryOnModal({
                 type="button"
                 onClick={() => {
                   if (product.buyUrl) {
-                    window.open(product.buyUrl, "_blank", "noopener,noreferrer")
+                    void openBuyLinkAndTrackCashback({
+                      buyUrl: product.buyUrl,
+                      productName: product.productName,
+                      cashbackAmount: product.price ? Math.round(product.price * 0.05) : 0,
+                      userId: trackingApiService.getUserId(),
+                    })
                   }
                 }}
                 className="w-full py-3 rounded-2xl bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 font-black text-xs shadow-lg flex items-center justify-center gap-2 active:scale-95 transition cursor-pointer"

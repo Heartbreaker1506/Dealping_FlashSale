@@ -17,6 +17,7 @@ import {
   getCandidateApiBases,
   getProxiedImageUrl,
   handleImageErrorWithProxy,
+  openBuyLinkAndTrackCashback,
   playTtsAudioDataUrl,
   pricingService,
   trackingApiService,
@@ -521,7 +522,12 @@ export function AIChatDrawer({
                             disabled={!buyUrl}
                             onClick={() => {
                               if (buyUrl) {
-                                window.open(buyUrl, "_blank", "noopener,noreferrer")
+                                void openBuyLinkAndTrackCashback({
+                                  buyUrl,
+                                  productName: prod.productName,
+                                  cashbackAmount: prod.cashbackAmount,
+                                  userId: trackingApiService.getUserId(),
+                                })
                               }
                             }}
                             className="py-1.5 px-2 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-400/45 text-emerald-200 font-bold text-[11px] flex items-center justify-center gap-1 active:scale-95 transition cursor-pointer disabled:opacity-40"
