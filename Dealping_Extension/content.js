@@ -17,6 +17,14 @@
     return numeric >= 1000 && numeric <= 500000000 ? numeric : null;
   }
 
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   function formatVnd(num) {
     if (!num) return "---";
     return Number(num).toLocaleString("vi-VN") + "₫";
@@ -106,6 +114,14 @@
         : document.title.replace(/\s*-\s*TikTok Shop.*$/i, "").trim();
     }
 
+    let variantName = "";
+    const tkVar = document.querySelector(
+      '[aria-checked="true"], [aria-selected="true"], button[class*="selected"]'
+    );
+    if (tkVar) {
+      variantName = (tkVar.innerText || tkVar.textContent || "").trim();
+    }
+
     if (!detectedPrice) return null;
 
     const tier1 = Math.round((detectedPrice * 0.9) / 1000) * 1000;
@@ -117,6 +133,7 @@
       itemId,
       url: url.split("?")[0],
       productName,
+      variantName,
       imageUrl,
       detectedPrice,
       isVoucherPrice: true,
@@ -293,7 +310,10 @@
     (document.head || document.documentElement).appendChild(styleEl);
   }
 
+  let userDismissedPill = false;
+
   function showMiniToast(data) {
+    if (userDismissedPill) return;
     ensureToastStyle();
     let pill = document.getElementById("dealping-mini-pill");
     if (!pill) {
@@ -304,32 +324,65 @@
     pill.style.cssText = `
       position: fixed;
       top: 76px;
-      right: 20px;
-      background: rgba(11, 15, 23, 0.94);
-      border: 1px solid rgba(16, 185, 129, 0.55);
-      border-radius: 999px;
-      padding: 6px 14px;
+      right: 18px;
+      background: rgba(8, 13, 27, 0.96);
+      border: 1px solid rgba(34, 211, 238, 0.6);
+      border-radius: 16px;
+      padding: 8px 12px;
       color: #f8fafc;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       font-size: 12px;
       display: flex;
       align-items: center;
       gap: 8px;
-      box-shadow: 0 8px 24px rgba(139, 92, 246, 0.35);
+      box-shadow: 0 12px 30px rgba(6, 182, 212, 0.32), 0 0 0 1px rgba(139, 92, 246, 0.25);
       z-index: 2147483647;
-      pointer-events: none;
-      animation: dealpingToastLife 3.8s ease forwards;
+      pointer-events: auto;
+      backdrop-filter: blur(12px);
     `;
-    // Force re-trigger CSS animation on subsequent price updates
-    pill.style.animation = "none";
-    void pill.offsetWidth;
-    pill.style.animation = "dealpingToastLife 3.8s ease forwards";
 
-    const variantTag = data.variantName ? ` <span style="color:#a78bfa;">(${data.variantName})</span>` : "";
+    const variantTag = data.variantName
+      ? `<span style="color:#c4b5fd;font-weight:700;"> (${escapeHtml(data.variantName)})</span>`
+      : "";
     pill.innerHTML = `
-      <span style="width:8px;height:8px;border-radius:50%;background:#10b981;display:inline-block;"></span>
-      <span>DealPing đã bắt giá <b style="color:#10b981;">${formatVnd(data.detectedPrice)}</b>${variantTag} — Đã đồng bộ!</span>
+      <span style="width:8px;height:8px;border-radius:50%;background:#10b981;display:inline-block;flex-shrink:0;"></span>
+      <div style="display:flex;flex-direction:column;line-height:1.25;">
+        <span style="font-size:11px;color:#cbd5e1;">Giá sau Voucher: <b style="color:#34d399;">${formatVnd(data.detectedPrice)}</b>${variantTag}</span>
+      </div>
+      <button id="dealping-send-slot-btn" type="button" style="border:none;border-radius:10px;padding:5px 10px;background:linear-gradient(135deg,#22d3ee,#8b5cf6);color:#040711;font-weight:800;font-size:11px;cursor:pointer;white-space:nowrap;">
+        📌 Gửi vào DealPing
+      </button>
+      <button id="dealping-close-pill-btn" type="button" aria-label="Đóng" style="border:none;background:transparent;color:#94a3b8;font-size:13px;cursor:pointer;padding:0 2px;line-height:1;">✕</button>
     `;
+
+    const sendBtn = document.getElementById("dealping-send-slot-btn");
+    if (sendBtn) {
+      sendBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const freshData = extractShopeeProductData() || data;
+        sendBtn.disabled = true;
+        sendBtn.textContent = "Đang gửi...";
+        chrome.runtime.sendMessage(
+          { type: "DEALPING_SEND_TO_WEB_SLOT", data: freshData },
+          () => {
+            sendBtn.textContent = "✓ Đã đẩy về Slot!";
+            setTimeout(() => {
+              sendBtn.disabled = false;
+              sendBtn.textContent = "📌 Gửi vào DealPing";
+            }, 2200);
+          }
+        );
+      });
+    }
+
+    const closeBtn = document.getElementById("dealping-close-pill-btn");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        userDismissedPill = true;
+        pill.remove();
+      });
+    }
   }
 
   const VARIATION_BTN_SELECTOR =

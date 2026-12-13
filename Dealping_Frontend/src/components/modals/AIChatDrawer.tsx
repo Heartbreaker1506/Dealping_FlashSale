@@ -71,9 +71,9 @@ interface ChatMessage {
 
 const STARTER_CHIPS = [
   "Tìm áo thun nam dưới 200k",
+  "Tìm áo polo nam 4.9–5.0⭐",
   "Tìm áo khoác hoodie từ 200k - 500k",
-  "Tìm áo sơ mi nữ dưới 300k",
-  "Tìm quần jean form rộng dưới 500k",
+  "Tìm quần jean nam form rộng dưới 500k",
 ]
 
 /**
@@ -478,6 +478,16 @@ export function AIChatDrawer({
                             <h4 className="text-xs font-bold text-white line-clamp-2 leading-snug">
                               {prod.productName}
                             </h4>
+
+                            {(prod.shopName || (prod.sales && prod.sales > 0)) && (
+                              <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                                {prod.shopName || ""}
+                                {prod.shopName && prod.sales && prod.sales > 0 ? " • " : ""}
+                                {prod.sales && prod.sales > 0
+                                  ? `Đã bán ${prod.sales >= 1000 ? `${(prod.sales / 1000).toFixed(1)}k` : prod.sales}`
+                                  : ""}
+                              </p>
+                            )}
 
                             <div className="mt-1 flex flex-wrap items-baseline gap-2">
                               <span className="text-sm font-black text-emerald-400">

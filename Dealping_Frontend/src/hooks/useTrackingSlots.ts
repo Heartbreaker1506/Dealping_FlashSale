@@ -4,6 +4,7 @@ import { OrderDetailData } from "../types"
 
 export interface InspectPrefillHint {
   productName?: string
+  variantName?: string
   price?: number
   originalPrice?: number
   min90dPrice?: number
@@ -188,6 +189,7 @@ const buildCatalogInspectFallback = (
       prev.affiliateUrl ||
       cleanUrl,
     targetPrice: pricingService.formatInputNumber(targetNum),
+    variant: prefill.variantName || prev.variant,
     min90dPrice: bottomPrice,
     median90dPrice: medianPrice,
     max90dPrice: peakPrice,
@@ -664,7 +666,7 @@ export function useTrackingSlots(
             targetSlot.affiliateUrl,
           targetPrice: pricingService.formatInputNumber(autoTarget),
           variantOptions,
-          variant: firstVariant || targetSlot.variant,
+          variant: prefillProduct?.variantName || firstVariant || targetSlot.variant,
           min90dPrice: data.min90dPrice
             ? Number(data.min90dPrice)
             : prefillProduct?.min90dPrice || targetSlot.min90dPrice,

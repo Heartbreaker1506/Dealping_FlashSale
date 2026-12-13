@@ -134,6 +134,76 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  // Gửi 1 chạm sản phẩm (link + phân loại + giá sau voucher) về Slot tài khoản đang đăng nhập trên dealpingapp.com
+  if (message && message.type === "DEALPING_SEND_TO_WEB_SLOT" && message.data) {
+    const slotData = message.data;
+    getWorkerConfig().then(async (config) => {
+      chrome.storage.local.get(["dealping_active_account"], async (accRes) => {
+        const account = accRes.dealping_active_account || {};
+        const resolvedUserId = account.userId || "guest";
+        const enrichedPayload = {
+          ...slotData,
+          userId: resolvedUserId,
+          sentAt: Date.now()
+        };
+
+        // Đẩy giá sau voucher về Backend Worker cache
+        await submitPriceToBackend(config.backendUrl, enrichedPayload);
+
+        // Lưu payload pending để tab dealpingapp.com tự động nhận vào Slot
+        chrome.storage.local.set(
+          {
+            dealping_pending_slot_payload: enrichedPayload,
+            lastCapturedDealPingProduct: enrichedPayload
+          },
+          () => {
+            chrome.tabs.query(
+              {
+                url: [
+                  "*://dealpingapp.com/*",
+                  "*://*.dealpingapp.com/*",
+                  "*://localhost/*",
+                  "*://127.0.0.1/*",
+                  "*://*.vercel.app/*"
+                ]
+              },
+              (tabs) => {
+                if (tabs && tabs.length > 0) {
+                  const targetTab = tabs[0];
+                  chrome.tabs.update(targetTab.id, { active: true });
+                  if (targetTab.windowId) {
+                    chrome.windows.update(targetTab.windowId, { focused: true });
+                  }
+                } else {
+                  const qs = new URLSearchParams({
+                    dp_ext: "1",
+                    dp_url: slotData.url || "",
+                    dp_name: slotData.productName || "",
+                    dp_variant: slotData.variantName || "",
+                    dp_price: String(slotData.detectedPrice || 0),
+                    dp_orig: String(slotData.originalStrikePrice || 0),
+                    dp_img: slotData.imageUrl || "",
+                    dp_platform: slotData.platform || "SHOPEE"
+                  });
+                  chrome.tabs.create({
+                    url: `https://dealpingapp.com/?${qs.toString()}`,
+                    active: true
+                  });
+                }
+              }
+            );
+          }
+        );
+
+        sendResponse({
+          ok: true,
+          accountLabel: account.email || account.displayName || resolvedUserId
+        });
+      });
+    });
+    return true;
+  }
+
   // Nhận yêu cầu chạy Test thử 1 link mẫu từ Popup
   if (message && message.type === "DEALPING_RUN_TEST_TASK") {
     const sampleUrl = message.url || "https://shopee.vn/product/407338006/18652392764";

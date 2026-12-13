@@ -4,6 +4,7 @@ const RENDER_API_URL = "https://api-dealping-be-flashsale.onrender.com"
 const ttsCache = new Map<string, string>()
 
 let sharedAudioCtx: AudioContext | null = null
+let hasWarmedSilenceBuffer = false
 
 export function getCandidateApiBases(): string[] {
   const primary = API_URL.replace(/\/$/, "")
@@ -30,6 +31,14 @@ export function unlockSharedAudioContext(): AudioContext | null {
     }
     if (sharedAudioCtx.state === "suspended") {
       void sharedAudioCtx.resume()
+    }
+    if (!hasWarmedSilenceBuffer && sharedAudioCtx.state === "running") {
+      hasWarmedSilenceBuffer = true
+      const buf = sharedAudioCtx.createBuffer(1, 1, 22050)
+      const src = sharedAudioCtx.createBufferSource()
+      src.buffer = buf
+      src.connect(sharedAudioCtx.destination)
+      src.start(0)
     }
     return sharedAudioCtx
   } catch {
@@ -218,6 +227,8 @@ export async function playTtsAudioDataUrl(
 
   const audio = new Audio(dataUrl)
   audio.crossOrigin = "anonymous"
+  audio.preload = "auto"
+  audio.setAttribute("playsinline", "true")
   htmlAudio = audio
 
   const tickFallback = (now: number) => {

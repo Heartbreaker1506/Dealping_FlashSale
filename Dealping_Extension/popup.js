@@ -1,5 +1,13 @@
 const DEFAULT_BACKEND_URL = "https://api-dealping-be-flashsale.onrender.com";
 
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function formatVnd(num) {
   if (!num) return "---";
   return Number(num).toLocaleString("vi-VN") + "₫";
@@ -11,7 +19,12 @@ function renderProductCard(data) {
 
   container.innerHTML = `
     <div class="card">
-      <div class="title">${data.productName || "Sản phẩm sàn TMĐT"}</div>
+      <div class="title">${escapeHtml(data.productName || "Sản phẩm sàn TMĐT")}</div>
+      ${
+        data.variantName
+          ? `<div style="font-size:10.5px;color:#c4b5fd;font-weight:700;margin-bottom:4px;">Phân loại: ${escapeHtml(data.variantName)}</div>`
+          : ""
+      }
       <div style="font-size:11px;color:#94a3b8;margin-bottom:3px;">
         ${data.isVoucherPrice ? "🏷️ Giá Sau Voucher (DOM thực tế):" : "💰 Giá niêm yết:"}
       </div>
@@ -33,11 +46,30 @@ function renderProductCard(data) {
           <div class="tier-val">${formatVnd(data.tier2)}</div>
         </div>
       </div>
-      <div style="font-size:10px;color:#64748b;margin-top:8px;text-align:right;">
+      <button id="sendToWebSlotBtn" class="btn" style="width:100%;margin-top:8px;background:linear-gradient(135deg,#22d3ee,#8b5cf6);color:#040711;font-weight:800;">
+        📌 Gửi 1 chạm về Slot dealpingapp.com
+      </button>
+      <div style="font-size:10px;color:#64748b;margin-top:6px;text-align:right;">
         Cập nhật lúc: ${data.capturedAt || "Vừa xong"}
       </div>
     </div>
   `;
+
+  document.getElementById("sendToWebSlotBtn")?.addEventListener("click", (ev) => {
+    const btn = ev.currentTarget;
+    btn.disabled = true;
+    btn.textContent = "⏳ Đang gửi về dealpingapp.com...";
+    chrome.runtime.sendMessage(
+      { type: "DEALPING_SEND_TO_WEB_SLOT", data },
+      () => {
+        btn.textContent = "✅ Đã gửi vào Slot!";
+        setTimeout(() => {
+          btn.disabled = false;
+          btn.textContent = "📌 Gửi 1 chạm về Slot dealpingapp.com";
+        }, 2000);
+      }
+    );
+  });
 }
 
 // 1. Tải cấu hình và dữ liệu từ storage
@@ -46,9 +78,16 @@ chrome.storage.local.get(
     "lastCapturedDealPingProduct",
     "dealping_worker_enabled",
     "dealping_backend_url",
-    "dealping_worker_stats"
+    "dealping_worker_stats",
+    "dealping_active_account"
   ],
   (res) => {
+    const accEl = document.getElementById("accountBanner");
+    if (accEl && res.dealping_active_account && res.dealping_active_account.userId) {
+      const acc = res.dealping_active_account;
+      const label = acc.email || acc.displayName || acc.userId;
+      accEl.innerHTML = `Tài khoản đồng bộ: <b style="color:#4ade80;">${escapeHtml(label)}</b>`;
+    }
     // Hiển thị sản phẩm vừa bóc gần nhất
     if (res.lastCapturedDealPingProduct) {
       renderProductCard(res.lastCapturedDealPingProduct);

@@ -303,6 +303,10 @@ export function ARTryOnModal({
     )
   }, [isOpen, product])
 
+  useEffect(() => {
+    setShowAiTryOnResult(false)
+  }, [activeImageUrl, portraitUrl])
+
   // Execute unified cutout pipeline: Proxy -> @imgly/background-removal -> IndexedDB
   useEffect(() => {
     if (!isOpen) return
@@ -626,6 +630,8 @@ export function ARTryOnModal({
         })
         streamRef.current = stream
         if (videoRef.current) {
+          videoRef.current.setAttribute("playsinline", "true")
+          videoRef.current.muted = true
           videoRef.current.srcObject = stream
           await videoRef.current.play()
         }
@@ -1154,7 +1160,8 @@ export function ARTryOnModal({
                 ref={videoRef}
                 playsInline
                 muted
-                className="hidden"
+                autoPlay
+                className="absolute w-px h-px opacity-0 pointer-events-none"
               />
               <canvas
                 ref={canvasRef}

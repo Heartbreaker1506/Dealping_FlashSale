@@ -1,4 +1,4 @@
-import { useState, useRef } from "react"
+import { useState, useRef, useEffect } from "react"
 import { getRank } from "./constants"
 import {
   TopControlBar,
@@ -17,6 +17,7 @@ import {
   getStoredAuthSession,
   signInWithGooglePopup,
   signOutDealping,
+  trackingApiService,
   unlockSharedAudioContext,
 } from "./services"
 import {
@@ -137,6 +138,101 @@ export default function App() {
     handleUpdateTargetPriceInDb,
     handleSimulateDropInDb,
   } = useTrackingSlots(showToast, triggerAlarmFromSlot)
+
+  // iOS Safari / Android passive first-gesture Web Audio unlock
+  useEffect(() => {
+    const unlockOnce = () => {
+      unlockSharedAudioContext()
+    }
+    window.addEventListener("touchstart", unlockOnce, { once: true, passive: true })
+    window.addEventListener("pointerdown", unlockOnce, { once: true, passive: true })
+    return () => {
+      window.removeEventListener("touchstart", unlockOnce)
+      window.removeEventListener("pointerdown", unlockOnce)
+    }
+  }, [])
+
+  // Sync current logged-in account to DealPing Extension bridge
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("dealping-auth-sync", {
+        detail: {
+          userId: authUser?.id || trackingApiService.getUserId(),
+          email: authUser?.email || null,
+          displayName: authUser?.displayName || null,
+        },
+      })
+    )
+  }, [authUser])
+
+  // Receive 1-tap product pushes from DealPing Extension (bridge event or launch URL query)
+  useEffect(() => {
+    const dispatchExtensionPayload = (payload: any) => {
+      const targetUrl = String(payload?.url || "").trim()
+      if (!targetUrl || !targetUrl.startsWith("http")) return
+      const targetSlot = !slot1.input.trim()
+        ? 1
+        : !slot2.input.trim()
+          ? 2
+          : !slot3.input.trim()
+            ? 3
+            : lastActiveSlot >= 1 && lastActiveSlot <= 3
+              ? lastActiveSlot
+              : 1
+
+      if (view !== "main") {
+        enterMain(false)
+      }
+      setIsAIChatOpen(false)
+      setExternalInspectRequest({
+        slotNum: targetSlot,
+        url: targetUrl,
+        prefill: {
+          productName: payload.productName || undefined,
+          variantName: payload.variantName || undefined,
+          price: Number(payload.detectedPrice) > 0 ? Number(payload.detectedPrice) : undefined,
+          originalPrice:
+            Number(payload.originalStrikePrice) > 0
+              ? Number(payload.originalStrikePrice)
+              : undefined,
+          imageUrl: payload.imageUrl || undefined,
+          platform: payload.platform || undefined,
+        },
+        nonce: Date.now(),
+      })
+      showToast(
+        "⚡ Đã nhận từ DealPing Extension!",
+        `Đưa vào Slot 0${targetSlot}${payload.variantName ? ` (${payload.variantName})` : ""} và đang soi giá...`,
+        "📌"
+      )
+    }
+
+    const params = new URLSearchParams(window.location.search)
+    if (params.get("dp_ext") === "1" && params.get("dp_url")) {
+      dispatchExtensionPayload({
+        url: params.get("dp_url"),
+        productName: params.get("dp_name") || undefined,
+        variantName: params.get("dp_variant") || undefined,
+        detectedPrice: Number(params.get("dp_price") || 0),
+        originalStrikePrice: Number(params.get("dp_orig") || 0),
+        imageUrl: params.get("dp_img") || undefined,
+        platform: params.get("dp_platform") || undefined,
+      })
+      const cleanPath = window.location.pathname || "/"
+      window.history.replaceState({}, document.title, cleanPath)
+    }
+
+    const onExtPush = (e: Event) => {
+      const detail = (e as CustomEvent).detail
+      if (detail) {
+        dispatchExtensionPayload(
+          typeof detail === "string" ? JSON.parse(detail) : detail
+        )
+      }
+    }
+    window.addEventListener("dealping-extension-slot-push", onExtPush)
+    return () => window.removeEventListener("dealping-extension-slot-push", onExtPush)
+  }, [slot1.input, slot2.input, slot3.input, lastActiveSlot, view, enterMain, showToast])
 
   // 5. Radar Bubbles Mini-Game (Throttled & Auto-cleaned)
   const {
