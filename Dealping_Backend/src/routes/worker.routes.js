@@ -83,6 +83,10 @@ function updateCachedProductMeta(itemId, meta = {}) {
   const nextMeta = {
     productName: meta.productName || prevMeta.productName || null,
     imageUrl: meta.imageUrl || prevMeta.imageUrl || null,
+    images:
+      Array.isArray(meta.images) && meta.images.length > 0
+        ? meta.images
+        : prevMeta.images || [],
     variants:
       Array.isArray(meta.variants) && meta.variants.length > 0
         ? meta.variants
@@ -100,6 +104,10 @@ function updateCachedProductMeta(itemId, meta = {}) {
       ...existingVoucher,
       productName: existingVoucher.productName || nextMeta.productName,
       imageUrl: existingVoucher.imageUrl || nextMeta.imageUrl,
+      images:
+        existingVoucher.images && existingVoucher.images.length > 0
+          ? existingVoucher.images
+          : nextMeta.images,
       variants:
         existingVoucher.variants && existingVoucher.variants.length > 0
           ? existingVoucher.variants
@@ -212,10 +220,10 @@ router.get("/pending-tasks", (req, res) => {
 });
 
 /**
- * 2. API cho Extension trả về Giá Sau Voucher (244.072₫ / 29.000₫)
- * POST /api/worker/submit-price
+ * 2. API cho Extension trả về Giá Sau Voucher + phân loại variants[] + đồng bộ theo userId
+ * POST /api/worker/submit-price (và alias /api/worker/sync-extension)
  */
-router.post("/submit-price", async (req, res) => {
+async function handleWorkerPriceSync(req, res) {
   try {
     lastWorkerPollAt = Date.now();
     const {
@@ -223,10 +231,17 @@ router.post("/submit-price", async (req, res) => {
       detectedPrice,
       productName,
       imageUrl,
+      images,
+      variants,
+      variantName,
+      selectedModelId,
       originalStrikePrice,
       isVoucherPrice,
       shopVouchers,
-    } = req.body;
+      userId,
+      productUrl,
+      url,
+    } = req.body || {};
     if (!itemId || !detectedPrice) {
       return res.status(400).json({ status: "error", message: "Thiếu itemId hoặc detectedPrice" });
     }
@@ -249,15 +264,68 @@ router.post("/submit-price", async (req, res) => {
     const prevCache = processedVoucherCache.get(idStr) || {};
     const meta = productMetaCache.get(idStr) || {};
 
+    let incomingVariants = Array.isArray(variants)
+      ? variants
+          .map((v) => {
+            if (typeof v === "string") {
+              return { name: v, price: priceNum, stock: 1 };
+            }
+            return {
+              modelId: v?.modelId || v?.modelid || v?.id || v?.name || null,
+              name: v?.name || v?.variation_name || "Phân loại",
+              price: Number(v?.price) > 0 ? Number(v.price) : priceNum,
+              stock: v?.stock ?? 1,
+              imageUrl: v?.imageUrl || v?.image || null,
+            };
+          })
+          .filter((v) => v.name)
+      : [];
+
+    if (incomingVariants.length === 0 && variantName && String(variantName).trim()) {
+      incomingVariants = [
+        {
+          modelId: selectedModelId || String(variantName).trim(),
+          name: String(variantName).trim(),
+          price: priceNum,
+          stock: 1,
+          imageUrl: imageUrl || null,
+        },
+      ];
+    }
+
+    const mergedVariants =
+      incomingVariants.length > 0
+        ? incomingVariants
+        : prevCache.variants && prevCache.variants.length > 0
+        ? prevCache.variants
+        : meta.variants || [];
+
+    const incomingImages = Array.isArray(images)
+      ? images.filter((u) => typeof u === "string" && u.trim())
+      : [];
+    const mergedImages = Array.from(
+      new Set([
+        ...(imageUrl ? [imageUrl] : []),
+        ...incomingImages,
+        ...(Array.isArray(prevCache.images) ? prevCache.images : []),
+        ...(Array.isArray(meta.images) ? meta.images : []),
+      ])
+    ).slice(0, 12);
+
     const workerData = {
       ...meta,
       ...prevCache,
       itemId: idStr,
+      userId: userId ? String(userId) : prevCache.userId || null,
+      productUrl: productUrl || url || prevCache.productUrl || null,
       voucherPrice: priceNum,
       detectedPrice: priceNum,
       originalStrikePrice: strikeNum || prevCache.originalStrikePrice || null,
       productName: productName || prevCache.productName || meta.productName || null,
-      imageUrl: imageUrl || prevCache.imageUrl || meta.imageUrl || null,
+      imageUrl: imageUrl || prevCache.imageUrl || meta.imageUrl || mergedImages[0] || null,
+      images: mergedImages,
+      variants: mergedVariants,
+      variantName: variantName || prevCache.variantName || null,
       isVoucherPrice: isVoucherPrice !== undefined ? Boolean(isVoucherPrice) : true,
       shopVouchers: Array.isArray(shopVouchers)
         ? shopVouchers
@@ -267,6 +335,13 @@ router.post("/submit-price", async (req, res) => {
 
     // Lưu vào RAM Cache để Web App lấy ngay lập tức (0.05s)
     processedVoucherCache.set(idStr, workerData);
+    updateCachedProductMeta(idStr, {
+      productName: workerData.productName,
+      imageUrl: workerData.imageUrl,
+      images: mergedImages,
+      variants: mergedVariants,
+      originalPrice: workerData.originalStrikePrice || undefined,
+    });
 
     // Đánh thức toàn bộ các request đang cùng chờ kết quả của tab này ngay lập tức
     const waiters = itemWaiters.get(idStr);
@@ -286,26 +361,28 @@ router.post("/submit-price", async (req, res) => {
         update: {
           price: priceNum,
           productName: productName || undefined,
-          ...(imageUrl ? { imageUrl } : {}),
+          ...(workerData.imageUrl ? { imageUrl: workerData.imageUrl } : {}),
           updatedAt: new Date(),
         },
         create: {
           itemId: BigInt(itemId),
           price: priceNum,
           productName: productName || "Sản phẩm Shopee",
-          ...(imageUrl ? { imageUrl } : {}),
+          ...(workerData.imageUrl ? { imageUrl: workerData.imageUrl } : {}),
         },
       });
     } catch (dbErr) {
       console.warn("[Worker Submit] Cập nhật DB Cache cảnh báo:", dbErr.message);
     }
 
-    // Nếu tab quét xong ở giây thứ 5-6 và trong bảng tracking_items có món vừa lưu với itemId đó
-    // -> tự động update lại originalPrice và targetPrice trong DB theo giá Voucher vừa bóc được
+    // Nếu Extension gửi kèm userId hợp lệ -> ưu tiên đồng bộ đúng tài khoản User đó
+    let updatedTrackingCount = 0;
     try {
-      const trackedItems = await prisma.trackingItem.findMany({
-        where: { itemId: BigInt(itemId) },
-      });
+      const targetUserId = userId && String(userId).trim() && userId !== "guest" ? String(userId).trim() : null;
+      const whereClause = targetUserId
+        ? { itemId: BigInt(itemId), userId: targetUserId }
+        : { itemId: BigInt(itemId) };
+      const trackedItems = await prisma.trackingItem.findMany({ where: whereClause });
 
       for (const tracked of trackedItems) {
         const oldOrig = tracked.originalPrice ? Number(tracked.originalPrice) : 0;
@@ -333,6 +410,9 @@ router.post("/submit-price", async (req, res) => {
           data: {
             originalPrice: priceNum,
             targetPrice: newTargetPrice,
+            ...(variantName ? { variantName: String(variantName).trim() } : {}),
+            ...(selectedModelId ? { selectedModelId: String(selectedModelId).trim() } : {}),
+            ...(workerData.imageUrl && !tracked.imageUrl ? { imageUrl: workerData.imageUrl } : {}),
             ...(productName &&
             (!tracked.productName ||
               tracked.productName === "Sản phẩm theo dõi" ||
@@ -342,19 +422,29 @@ router.post("/submit-price", async (req, res) => {
             lastCheckedAt: new Date(),
           },
         });
+        updatedTrackingCount++;
       }
     } catch (trackUpdateErr) {
       console.warn("[Worker Submit] Cập nhật tracking_items cảnh báo:", trackUpdateErr.message);
     }
 
     console.log(
-      `[Worker] ✅ Đã nhận Giá Sau Voucher từ máy trạm cho Item ${itemId}: ${priceNum.toLocaleString("vi-VN")}₫`
+      `[Worker] ✅ Đã nhận Giá Sau Voucher từ Extension cho Item ${itemId} (variants=${mergedVariants.length}, user=${userId || "all"}): ${priceNum.toLocaleString("vi-VN")}₫`
     );
-    return res.status(200).json({ status: "success", received: true, data: workerData });
+    return res.status(200).json({
+      status: "success",
+      received: true,
+      synced: true,
+      updatedTrackingCount,
+      data: workerData,
+    });
   } catch (err) {
     return res.status(500).json({ status: "error", message: err.message });
   }
-});
+}
+
+router.post("/submit-price", handleWorkerPriceSync);
+router.post("/sync-extension", handleWorkerPriceSync);
 
 module.exports = Object.assign(router, {
   router,

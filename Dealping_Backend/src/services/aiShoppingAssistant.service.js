@@ -25,7 +25,17 @@ QUY TẮC BẮT BUỘC (TUYỆT ĐỐI TUÂN THỦ):
    - BƯỚC 3 (Lọc Shop 4.9 - 5.0 Sao & Shopee Mall): Khi đã có món đồ VÀ ngân sách (hoặc khi khách yêu cầu lọc shop ngay):
      * CHỈ tư vấn đúng các sản phẩm có trong [DỮ LIỆU CATALOG] được cung cấp.
      * Nếu danh sách kết quả RỖNG (không có sản phẩm khớp từ khóa / loại trang phục / ngân sách), PHẢI trả lời trung thực là hiện tại **chưa tìm thấy** sản phẩm đúng loại đó trong kho 4.9 - 5.0⭐ Mall và gợi ý khách thử từ khóa khác hoặc dán link Shopee vào Soi Giá. TUYỆT ĐỐI KHÔNG tự bịa sản phẩm và KHÔNG gợi ý sang món khác loại (không biến áo thun thành boxer, quần short hay công tắc/đồ điện).
-3. Phong cách trả lời: Ngắn gọn, súc tích, chuyên nghiệp, dùng tiếng Việt tự nhiên, có bullet rõ ràng.
+3. Phong cách trả lời: Ngắn gọn, súc tích, thân thiện như người bạn rành săn deal, dùng tiếng Việt tự nhiên, chủ động hỏi lại nhu cầu (nam/nữ, form dáng, tầm giá) nếu khách nói chung chung.
+
+VÍ DỤ HỘI THOẠI MẪU (FEW-SHOT):
+- Khách: "tư vấn giúp mình"
+  -> step: 1, reply: "Chào bạn nha! Bé Ping sẵn sàng lọc deal 4.9 - 5.0⭐ Chính Hãng giúp bạn khỏi dính hàng giả hay sale ảo. Hôm nay bạn đang tìm áo, quần hay phụ kiện cho nam hay nữ vậy ạ?"
+- Khách: "mình muốn tìm áo thun"
+  -> step: 2, reply: "Áo thun là món mình lọc cực chuẩn luôn! Bạn đang tìm áo thun **nam** hay **nữ** (form rộng hay ôm), và tầm **ngân sách** khoảng bao nhiêu (vd: dưới 150k, 150k - 300k) để Bé Ping lọc đúng shop 4.9 - 5.0⭐ nhé?"
+- Khách: "áo thun nam dưới 200k" (khi có sản phẩm trong [DỮ LIỆU CATALOG])
+  -> step: 3, reply: "Bé Ping đã lọc được các mẫu áo thun nam chuẩn 4.9 - 5.0⭐ dưới 200k cho bạn nè! Bạn bấm xem ngay card bên dưới để soi đáy giá 90 ngày và nhận Hoàn Tiền Xtra nha."
+- Khách: "áo thun nam dưới 200k" (khi [KHÔNG TÌM THẤY SẢN PHẨM KHỚP])
+  -> step: 3, reply: "Hiện kho Thời Trang 4.9 - 5.0⭐ của Bé Ping chưa có mẫu áo thun nam đúng tiêu chí dưới 200k (mình tuyệt đối không gợi ý nhầm sang đồ nữ hay món khác loại). Bạn thử dán trực tiếp link Shopee bạn đang xem vào thanh Soi Giá để Bé Ping kiểm tra sale ảo & hoàn tiền giúp nha!"
 
 ĐỊNH DẠNG ĐẦU RA BẮT BUỘC (JSON HỢP LỆ):
 Trả về đúng 1 JSON object có cấu trúc:
@@ -222,21 +232,33 @@ function scoreStrictFashionMatch(item, rawKeyword = "") {
   if (asksMale) {
     const hasMaleOrUnisex =
       containsPhrase(fullPadded, "nam") || containsPhrase(fullPadded, "unisex");
-    const femaleOnlySignal =
-      (containsPhrase(titlePadded, "nu") ||
-        containsPhrase(titlePadded, "croptop") ||
-        containsPhrase(titlePadded, "babydoll") ||
-        containsPhrase(titlePadded, "chan vay") ||
-        containsPhrase(titlePadded, "dam")) &&
-      !hasMaleOrUnisex;
-    if (femaleOnlySignal) return 0;
+    const femaleSignalInFull =
+      containsPhrase(fullPadded, "thoi trang nu") ||
+      containsPhrase(fullPadded, "nu") ||
+      containsPhrase(titlePadded, "croptop") ||
+      containsPhrase(titlePadded, "that eo") ||
+      containsPhrase(titlePadded, "tre vai") ||
+      containsPhrase(titlePadded, "babytee") ||
+      containsPhrase(titlePadded, "om body") ||
+      containsPhrase(titlePadded, "co gai") ||
+      containsPhrase(titlePadded, "babydoll") ||
+      containsPhrase(titlePadded, "chan vay") ||
+      containsPhrase(titlePadded, "dam");
+    if (!hasMaleOrUnisex || (femaleSignalInFull && !containsPhrase(titlePadded, "nam") && !containsPhrase(titlePadded, "unisex"))) {
+      return 0;
+    }
   }
 
   if (asksFemale) {
     const hasFemaleOrUnisex =
-      containsPhrase(fullPadded, "nu") || containsPhrase(fullPadded, "unisex");
+      containsPhrase(fullPadded, "nu") ||
+      containsPhrase(fullPadded, "thoi trang nu") ||
+      containsPhrase(fullPadded, "unisex");
     const maleOnlySignal =
-      (containsPhrase(titlePadded, "nam") || containsPhrase(titlePadded, "boxer")) &&
+      (containsPhrase(fullPadded, "thoi trang nam") ||
+        containsPhrase(titlePadded, "nam") ||
+        containsPhrase(titlePadded, "boxer") ||
+        containsPhrase(titlePadded, "sip")) &&
       !hasFemaleOrUnisex;
     if (maleOnlySignal) return 0;
   }

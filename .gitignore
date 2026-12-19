@@ -12,3 +12,4 @@ yarn-debug.log*
 yarn-error.log*
 firebase-admin-key.json
 serviceAccountKey.json
+*firebase-adminsdk*.json

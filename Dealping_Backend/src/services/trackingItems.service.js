@@ -514,15 +514,30 @@ async function previewTrackingItem(urlParams, options = {}) {
         if (beecostStats.priceHistory?.labels?.length) {
           priceHistory = beecostStats.priceHistory;
         }
+        if (Array.isArray(beecostStats.images) && beecostStats.images.length > 0) {
+          images = mergeImagesList(images, beecostStats.images);
+        }
+        if (Array.isArray(beecostStats.variants) && beecostStats.variants.length > 0) {
+          variants = beecostStats.variants;
+        }
       }
 
       if (priceInfo) {
         currentPrice = priceInfo.price;
         originalPrice = priceInfo.originalPrice || currentPrice;
         productName = priceInfo.productName;
-        images = mergeImagesList(urlImageUrls, priceInfo.images, priceInfo.imageUrl);
+        images = mergeImagesList(urlImageUrls, priceInfo.images, beecostStats?.images, priceInfo.imageUrl);
         imageUrl = urlImageUrls[0] || priceInfo.imageUrl || images[0] || null;
-        variants = priceInfo.variants || [];
+        if (Array.isArray(priceInfo.variants) && priceInfo.variants.length > 0) {
+          variants = priceInfo.variants;
+        } else if (Array.isArray(beecostStats?.variants) && beecostStats.variants.length > 0) {
+          variants = beecostStats.variants.map((v) => ({
+            ...v,
+            price: Number(v.price) > 0 ? v.price : currentPrice,
+          }));
+        } else {
+          variants = [];
+        }
         isXtra = Boolean(priceInfo.isXtra);
         sellerComFinal = Number(priceInfo.sellerComFinal) || 0;
 
@@ -531,7 +546,7 @@ async function previewTrackingItem(urlParams, options = {}) {
             productName: priceInfo.productName,
             imageUrl,
             images,
-            variants: priceInfo.variants || [],
+            variants,
             originalPrice: priceInfo.originalPrice || priceInfo.price || 0,
             min90dPrice,
             median90dPrice,

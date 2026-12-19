@@ -445,6 +445,22 @@ async function enrichCatalogFromAddLiveTag(items) {
     }
   }
 
+  // Fallback sang BeeCost cho các SP AddLiveTag chưa có ảnh
+  const stillMissing = items.filter((it) => (!it.imageUrl || isPlaceholderImageUrl(it.imageUrl)) && it.productUrl);
+  for (const item of stillMissing) {
+    try {
+      const bcRes = await axios.get(
+        `https://apiv3.beecost.vn/search/product?product_url=${encodeURIComponent(item.productUrl)}`,
+        { timeout: 3000 }
+      );
+      const pb = bcRes.data?.data?.product_base;
+      const bcImg = pb?.url_thumbnail || (Array.isArray(pb?.url_images) ? pb.url_images[0] : null);
+      if (bcImg && !isPlaceholderImageUrl(bcImg)) {
+        item.imageUrl = String(bcImg).trim();
+      }
+    } catch {}
+  }
+
   return items;
 }
 

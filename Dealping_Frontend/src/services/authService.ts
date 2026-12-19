@@ -140,11 +140,11 @@ export async function verifyFirebaseIdTokenWithBackend(
       const session: DealpingAuthSession = {
         token: json.token,
         user: {
-          id: json.user.id,
-          email: json.user.email,
+          id: json.user.userId || json.user.id || json.userId,
+          email: json.user.email || json.email,
           unlockedSlot2: Boolean(json.user.unlockedSlot2),
-          displayName: profileHint?.displayName,
-          photoUrl: profileHint?.photoUrl,
+          displayName: profileHint?.displayName || json.user.name || json.name,
+          photoUrl: profileHint?.photoUrl || json.user.avatar || json.avatar,
         },
       }
       persistAuthSession(session)

@@ -553,6 +553,23 @@ async function createCashbackOrder({
       ? attachMultiPlatformSubIds(productUrl, userId, trackingId || finalOrderId)
       : null);
 
+  // Bảo đảm bản ghi User tồn tại để không dính lỗi khóa ngoại FK khi guest/user cục bộ tạo đơn
+  const safeUserId = String(userId).trim();
+  let resolvedUserId = safeUserId;
+  const existingUser = await prisma.user.findUnique({ where: { id: safeUserId } });
+  if (!existingUser) {
+    const fallbackEmail = `${sanitizeSubId(safeUserId) || "guest"}@wallet.dealping.local`;
+    const byEmail = await prisma.user.findUnique({ where: { email: fallbackEmail } });
+    if (byEmail) {
+      resolvedUserId = byEmail.id;
+    } else {
+      const createdUser = await prisma.user.create({
+        data: { id: safeUserId, email: fallbackEmail },
+      });
+      resolvedUserId = createdUser.id;
+    }
+  }
+
   const record = await prisma.cashbackOrder.upsert({
     where: { orderId: finalOrderId },
     update: {
@@ -564,7 +581,7 @@ async function createCashbackOrder({
       status: status || "PENDING",
     },
     create: {
-      userId,
+      userId: resolvedUserId,
       trackingId: trackingId ? String(trackingId) : null,
       orderId: finalOrderId,
       itemId: itemId && /^\d+$/.test(String(itemId)) ? BigInt(itemId) : null,

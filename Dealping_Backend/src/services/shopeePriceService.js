@@ -95,6 +95,135 @@ function build90dChartSeries(min90, median90, max90, currentPrice) {
   };
 }
 
+function normalizeShopeeRawPrice(rawVal) {
+  const num = Number(rawVal);
+  if (!num || isNaN(num) || num <= 0) return 0;
+  // Shopee internal item/model prices use 1e-5 units (e.g. 149.000đ = 14900000000; >= 50,000,000 ~ 500đ)
+  if (num >= 50000000) return Math.round(num / 100000);
+  return Math.round(num);
+}
+
+/**
+ * Chuẩn hóa danh sách phân loại (Màu / Size) từ tier_variations / BeeCost variations -> variants[]
+ */
+function buildVariantsFromTierVariations(tierVariations = [], basePrice = 0) {
+  if (!Array.isArray(tierVariations) || tierVariations.length === 0) return [];
+  const cleanTiers = tierVariations
+    .map((tv) => {
+      const groupName = String(tv?.name || "Phân loại").trim();
+      const opts = Array.isArray(tv?.options)
+        ? tv.options.map((o) => String(o || "").trim()).filter(Boolean)
+        : [];
+      const imgs = Array.isArray(tv?.images) ? tv.images : [];
+      return { groupName, opts, imgs };
+    })
+    .filter((t) => t.opts.length > 0);
+
+  if (cleanTiers.length === 0) return [];
+
+  const variants = [];
+  if (cleanTiers.length === 1) {
+    const t0 = cleanTiers[0];
+    t0.opts.slice(0, 24).forEach((opt, idx) => {
+      variants.push({
+        modelId: `${t0.groupName}:${idx}`,
+        name: opt,
+        price: Number(basePrice) || 0,
+        stock: 1,
+        imageUrl: normalizeShopeeImageCdnUrl(t0.imgs[idx] || null),
+      });
+    });
+    return variants;
+  }
+
+  const t0 = cleanTiers[0];
+  const t1 = cleanTiers[1];
+  for (let i = 0; i < t0.opts.length && variants.length < 24; i++) {
+    for (let j = 0; j < t1.opts.length && variants.length < 24; j++) {
+      variants.push({
+        modelId: `${i}_${j}`,
+        name: `${t0.opts[i]} - ${t1.opts[j]}`,
+        price: Number(basePrice) || 0,
+        stock: 1,
+        imageUrl: normalizeShopeeImageCdnUrl(t0.imgs[i] || t1.imgs[j] || null),
+      });
+    }
+  }
+  return variants;
+}
+
+/**
+ * Fallback trích xuất từ repo warifp_Shopee_Scrape: gọi /api/v2/item/get lấy item.images[], models[], tier_variations[]
+ */
+async function fetchShopeePublicItemFallback(itemId, shopId) {
+  if (!itemId || !shopId) return null;
+  try {
+    const res = await axios.get(
+      `https://shopee.vn/api/v2/item/get?itemid=${encodeURIComponent(itemId)}&shopid=${encodeURIComponent(shopId)}`,
+      {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+          Accept: "application/json",
+          Referer: `https://shopee.vn/product/${shopId}/${itemId}`,
+        },
+        timeout: 1200,
+      }
+    );
+
+    const item = res.data?.item || res.data?.data?.item || null;
+    if (!item) return null;
+
+    const images = collectShopeeProductImages({
+      product: item,
+      data: res.data,
+      rawModels: Array.isArray(item.models) ? item.models : [],
+    });
+
+    const tierVariations = Array.isArray(item.tier_variations) ? item.tier_variations : [];
+    const basePrice =
+      normalizeShopeeRawPrice(item.price) ||
+      normalizeShopeeRawPrice(item.price_min) ||
+      0;
+
+    let variants = [];
+    if (Array.isArray(item.models) && item.models.length > 0) {
+      variants = item.models
+        .map((m) => {
+          const p = normalizeShopeeRawPrice(m.price || m.price_before_discount) || basePrice;
+          let matchedImg = m.image || m.imageUrl || null;
+          if (!matchedImg && Array.isArray(m.extinfo?.tier_index) && tierVariations[0]?.images) {
+            matchedImg = tierVariations[0].images[m.extinfo.tier_index[0]] || null;
+          }
+          return {
+            modelId: m.modelid || m.id || m.name,
+            name: m.name || "Phân loại",
+            price: p,
+            stock: m.stock ?? m.normal_stock ?? 0,
+            imageUrl: normalizeShopeeImageCdnUrl(matchedImg),
+          };
+        })
+        .filter((v) => v.name && v.price > 0);
+    }
+    if (variants.length === 0 && tierVariations.length > 0) {
+      variants = buildVariantsFromTierVariations(tierVariations, basePrice);
+    }
+
+    return {
+      productName: item.name || null,
+      price: basePrice,
+      originalPrice: normalizeShopeeRawPrice(item.price_before_discount || item.price_max) || basePrice,
+      imageUrl: normalizeShopeeImageCdnUrl(item.image) || images[0] || null,
+      images,
+      variants,
+      itemStatus: item.item_status || null,
+      shopLocation: item.shop_location || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Gọi thẳng API gốc của BeeCost (apiv3.beecost.vn) song song với AddLiveTag history.php
  * với timeout gọn (< 1.8s) để nút [Soi Giá] của Kiệt luôn trả về dưới 2-2.5 giây!
@@ -115,6 +244,8 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
             effectiveCurrent > cached.median90dPrice * 1.15
         ),
         priceHistory: { labels: cached.labels, price: cached.price },
+        images: Array.isArray(cached.images) ? cached.images : [],
+        variants: Array.isArray(cached.variants) ? cached.variants : [],
       };
     }
   }
@@ -122,6 +253,8 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
   let prices = [];
   let timestamps = [];
   let chartLabels = [];
+  let extraImages = [];
+  let extraVariants = [];
 
   const cleanUrl = productUrl
     ? productUrl.split("?")[0]
@@ -153,6 +286,21 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
         (itemId && shopId ? `1__${itemId}__${shopId}` : null);
       const productPrice = productBase?.price || currentPrice || 0;
 
+      const pbImages = [];
+      if (Array.isArray(productBase?.url_images)) {
+        for (const u of productBase.url_images) {
+          const cleanU = normalizeShopeeImageCdnUrl(u);
+          if (cleanU && !pbImages.includes(cleanU)) pbImages.push(cleanU);
+        }
+      }
+      if (productBase?.url_thumbnail) {
+        const cleanThumb = normalizeShopeeImageCdnUrl(productBase.url_thumbnail);
+        if (cleanThumb && !pbImages.includes(cleanThumb)) pbImages.push(cleanThumb);
+      }
+      const pbVariants = Array.isArray(productBase?.variations)
+        ? buildVariantsFromTierVariations(productBase.variations, productPrice)
+        : [];
+
       if (productId) {
         const historyUrl = `https://apiv3.beecost.vn/product/history_price?product_base_id=${encodeURIComponent(
           productId
@@ -167,8 +315,18 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
           return {
             prices: itemHistory.price,
             timestamps: Array.isArray(itemHistory.price_ts) ? itemHistory.price_ts : [],
+            images: pbImages,
+            variants: pbVariants,
           };
         }
+      }
+      if (pbImages.length > 0 || pbVariants.length > 0) {
+        return {
+          prices: productPrice > 0 ? [productPrice] : [],
+          timestamps: [],
+          images: pbImages,
+          variants: pbVariants,
+        };
       }
     } catch (e) {
       if (itemId && shopId) {
@@ -219,6 +377,15 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
   })();
 
   const [beecostRes, addLiveRes] = await Promise.all([beecostTask, addLiveTagHistoryTask]);
+
+  if (beecostRes) {
+    if (Array.isArray(beecostRes.images) && beecostRes.images.length > 0) {
+      extraImages = beecostRes.images.slice(0, 12);
+    }
+    if (Array.isArray(beecostRes.variants) && beecostRes.variants.length > 0) {
+      extraVariants = beecostRes.variants;
+    }
+  }
 
   if (beecostRes && beecostRes.prices.length > 0) {
     prices = beecostRes.prices;
@@ -352,6 +519,8 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
       median90dPrice,
       max90dPrice,
       currentPrice: effectiveCurrent,
+      images: extraImages,
+      variants: extraVariants,
       cachedAt: Date.now(),
     });
   }
@@ -362,6 +531,8 @@ async function fetchBeeCost90dStats({ productUrl, itemId, shopId, currentPrice =
     max90dPrice,
     isFakeSale,
     priceHistory: finalChart,
+    images: extraImages,
+    variants: extraVariants,
   };
 }
 
@@ -596,13 +767,12 @@ async function fetchCurrentPrice(itemId, shopId, url = "", urlHints = null) {
 
       const variants = rawModels
         .map((m) => {
-          let p = m.price || m.original_price || m.current_price;
-          if (p && p > 100000) p = p / 100000;
+          const p = normalizeShopeeRawPrice(m.price || m.original_price || m.current_price);
           return {
             modelId: m.modelid || m.id || m.variation_id || m.name,
             name: m.name || m.variation_name || m.model_name || "Mẫu",
-            price: p || priceVal,
-            stock: m.stock || m.normal_stock || 0,
+            price: p || price || Number(priceVal) || 0,
+            stock: m.stock ?? m.normal_stock ?? 0,
             imageUrl: normalizeShopeeImageCdnUrl(m.image || m.imageUrl || m.image_url || null),
           };
         })
@@ -613,8 +783,26 @@ async function fetchCurrentPrice(itemId, shopId, url = "", urlHints = null) {
           ? product.priceStats.maxPrice
           : product.latestPriceHistory?.originalPrice || product.price;
       const originalPrice = parseFloat(rawOriginal) || price;
-      const finalVariants =
-        variants.length > 0 ? variants : product.variants || product.tier_variations || [];
+      let finalVariants =
+        variants.length > 0
+          ? variants
+          : Array.isArray(product.variants) && product.variants.length > 0
+          ? product.variants
+          : buildVariantsFromTierVariations(tierVariations, effectivePrice);
+
+      // Nếu AddLiveTag chưa trả đủ ảnh/phân loại, thử nhẹ Shopee v2/item/get (từ warifp_Shopee_Scrape)
+      const resolvedShopId = product.shopId || shopId || null;
+      if ((images.length <= 1 || finalVariants.length === 0) && itemId && resolvedShopId) {
+        const publicItem = await fetchShopeePublicItemFallback(itemId, resolvedShopId);
+        if (publicItem) {
+          for (const extraImg of publicItem.images || []) {
+            if (!images.includes(extraImg) && images.length < 12) images.push(extraImg);
+          }
+          if (finalVariants.length === 0 && publicItem.variants?.length > 0) {
+            finalVariants = publicItem.variants;
+          }
+        }
+      }
 
       const apiIsXtra = Boolean(product.isXtra || product.hasSellerCommission);
       const apiSellerComFinal = Number(product.sellerComFinal) || 0;
@@ -960,6 +1148,9 @@ module.exports = {
   fetchBatchPrices,
   fetchPriceHistory,
   fetchBeeCost90dStats,
+  fetchShopeePublicItemFallback,
+  buildVariantsFromTierVariations,
+  normalizeShopeeRawPrice,
   build90dChartSeries,
   findMedian,
   findMin,

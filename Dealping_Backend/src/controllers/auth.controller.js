@@ -1,6 +1,5 @@
 const jwt = require("jsonwebtoken");
-const { PrismaClient } = require("@prisma/client");
-const prisma = new PrismaClient();
+const prisma = require("../config/prisma");
 const { verifyFirebaseToken } = require("../services/firebaseAuth");
 const ApiError = require("../utils/ApiError");
 
@@ -11,14 +10,13 @@ const ApiError = require("../utils/ApiError");
  */
 exports.verifyToken = async (req, res, next) => {
   try {
-    const { idToken } = req.body;
+    const { idToken } = req.body || {};
 
     if (!idToken) {
       throw new ApiError(400, "Vui lòng cung cấp idToken từ Firebase");
     }
 
     // 1. Dùng Firebase Admin SDK để xác thực Token (thời gian < 50ms)
-    // Nếu token giả, hết hạn -> bắn lỗi
     let decoded;
     try {
       decoded = await verifyFirebaseToken(idToken);
@@ -26,14 +24,19 @@ exports.verifyToken = async (req, res, next) => {
       throw new ApiError(401, "Xác thực token thất bại: " + err.message);
     }
 
-    // Lấy email từ token (hoặc uid tùy chiến lược của bạn)
-    const { email } = decoded;
+    const { email } = decoded || {};
     if (!email) {
       throw new ApiError(400, "Token hợp lệ nhưng không chứa địa chỉ email");
     }
 
+    const name =
+      decoded.name ||
+      decoded.displayName ||
+      String(email).split("@")[0] ||
+      "Thành viên DealPing";
+    const avatar = decoded.picture || decoded.avatar || null;
+
     // 2. Tìm hoặc Tạo User trong DB dựa theo email
-    // Vì kiến trúc của chúng ta có hard limit, ta cần trả về cấu hình unlockedSlot2
     let user = await prisma.user.findUnique({
       where: { email },
     });
@@ -42,30 +45,38 @@ exports.verifyToken = async (req, res, next) => {
       user = await prisma.user.create({
         data: {
           email: email,
-          // Có thể lưu thêm uid từ Firebase vào đây nếu bạn muốn tạo cột uid
         },
       });
     }
 
-    // 3. Sinh ra JWT (nội bộ của Backend)
-    // Client sẽ dùng token này cho mọi API sau này
+    // 3. Sinh ra JWT nội bộ
     const payload = {
       id: user.id,
+      userId: user.id,
       email: user.email,
+      name,
+      avatar,
       unlockedSlot2: user.unlockedSlot2,
     };
 
     const token = jwt.sign(payload, process.env.JWT_SECRET || "fallback_secret", {
-      expiresIn: "7d", // Sống 7 ngày
+      expiresIn: "7d",
     });
 
-    // 4. Trả về cho client
-    res.status(200).json({
+    // 4. Trả đầy đủ userId, email, name và avatar cho Frontend hiển thị lời chào
+    return res.status(200).json({
       success: true,
       token,
+      userId: user.id,
+      email: user.email,
+      name,
+      avatar,
       user: {
         id: user.id,
+        userId: user.id,
         email: user.email,
+        name,
+        avatar,
         unlockedSlot2: user.unlockedSlot2,
       },
     });

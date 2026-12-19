@@ -74,6 +74,18 @@ test("Lọc từ khóa AI: hỏi áo thun nam chỉ trả áo thun, loại bỏ 
       tags: ["ao thun", "nu"],
     },
     {
+      itemId: "4b",
+      shopId: "10",
+      platform: "SHOPEE",
+      category: "Thời trang",
+      productName: "[THẮT EO] Áo Thun Ôm Body Cotton Mịn Co Giãn",
+      shopName: "KENCO Official",
+      rating: 4.96,
+      price: 49700,
+      productUrl: "https://shopee.vn/product/10/4b",
+      tags: ["thời trang nữ", "áo", "áo thun"],
+    },
+    {
       itemId: "5",
       shopId: "10",
       platform: "SHOPEE",
@@ -397,4 +409,214 @@ test("POST /api/ar/try-on & arTryOn.service: SSRF guard, inline Shopee garment, 
   });
   assert.equal(fallbackTryOn.provider, "replicate");
   assert.equal(fallbackTryOn.resultImageUrl, "https://replicate.delivery/pbxt/idm_vton_ok.png");
+});
+
+test("Shopee scraper fallback (warifp_Shopee_Scrape + BeeCost): giữ nguyên giá 149000, trích xuất images[] và variants[]", async (t) => {
+  assert.equal(shopeePriceService.normalizeShopeeRawPrice(149000), 149000);
+  assert.equal(shopeePriceService.normalizeShopeeRawPrice(14900000000), 149000);
+
+  const builtVariants = shopeePriceService.buildVariantsFromTierVariations(
+    [
+      { name: "Màu sắc", options: ["ĐEN", "TRẮNG"], images: ["img-den", "img-trang"] },
+      { name: "Size", options: ["M", "L"] },
+    ],
+    149000
+  );
+  assert.equal(builtVariants.length, 4);
+  assert.equal(builtVariants[0].name, "ĐEN - M");
+  assert.equal(builtVariants[0].imageUrl, "https://down-vn.img.susercontent.com/file/img-den");
+
+  t.mock.method(axios, "get", async (url) => {
+    if (String(url).includes("shopee.vn/api/v2/item/get")) {
+      return {
+        data: {
+          item: {
+            name: "Áo Thun Cotton 250gsm",
+            price: 14900000000,
+            price_before_discount: 19900000000,
+            image: "hash-main",
+            images: ["hash-main", "hash-2", "hash-3"],
+            tier_variations: [{ name: "Màu", options: ["Đen"], images: ["hash-den"] }],
+            models: [
+              {
+                modelid: 55501,
+                name: "Đen, L",
+                price: 14900000000,
+                stock: 20,
+                extinfo: { tier_index: [0] },
+              },
+            ],
+            item_status: "normal",
+          },
+        },
+      };
+    }
+    return { data: {} };
+  });
+
+  const scraped = await shopeePriceService.fetchShopeePublicItemFallback("12345", "67890");
+  assert.equal(scraped.price, 149000);
+  assert.equal(scraped.images.length, 4);
+  assert.equal(scraped.variants.length, 1);
+  assert.equal(scraped.variants[0].name, "Đen, L");
+  assert.equal(scraped.variants[0].imageUrl, "https://down-vn.img.susercontent.com/file/hash-den");
+});
+
+test("Auth verify-token (19/12), Cashback Wallet (20/12), Extension sync & /health (22/12)", async (t) => {
+  const firebaseAuth = require("../src/services/firebaseAuth");
+  const prisma = require("../src/config/prisma");
+  const cashbackService = require("../src/services/cashback.service");
+  const { getCachedVoucherData } = require("../src/routes/worker.routes");
+
+  t.mock.method(firebaseAuth.admin, "auth", () => ({
+    verifyIdToken: async (tok) => {
+      assert.equal(tok, "mock-google-id-token");
+      return {
+        uid: "fb-uid-1",
+        email: "kiet.test@dealping.vn",
+        name: "Kiệt Trần",
+        picture: "https://lh3.googleusercontent.com/avatar.png",
+      };
+    },
+  }));
+
+  const origUser = prisma.user;
+  const origCashbackOrder = prisma.cashbackOrder;
+  const origShopeeCache = prisma.shopeeProductCache;
+  const origTrackingItem = prisma.trackingItem;
+
+  Object.defineProperties(prisma, {
+    user: {
+      configurable: true,
+      value: {
+        findUnique: async ({ where }) => {
+          if (where.email === "kiet.test@dealping.vn") {
+            return { id: "user-uuid-123", email: "kiet.test@dealping.vn", unlockedSlot2: true };
+          }
+          return null;
+        },
+        create: async ({ data }) => ({
+          id: data.id || "guest-uuid-999",
+          email: data.email,
+          unlockedSlot2: false,
+        }),
+      },
+    },
+    cashbackOrder: {
+      configurable: true,
+      value: {
+        upsert: async ({ create }) => ({
+          id: "cb-order-1",
+          userId: create.userId,
+          orderId: create.orderId,
+          itemId: create.itemId,
+          productName: create.productName,
+          cashbackAmount: create.cashbackAmount,
+          commissionRaw: create.commissionRaw,
+          isXtra: create.isXtra,
+          status: create.status,
+        }),
+        findMany: async () => [
+          {
+            id: "cb-order-1",
+            userId: "guest_local_99",
+            orderId: "ORD_99",
+            itemId: 50162542024n,
+            productName: "Chân Váy Xếp Ly",
+            cashbackAmount: 12000,
+            commissionRaw: 17000,
+            isXtra: true,
+            status: "PENDING",
+          },
+        ],
+      },
+    },
+    shopeeProductCache: {
+      configurable: true,
+      value: { upsert: async () => ({}) },
+    },
+    trackingItem: {
+      configurable: true,
+      value: { findMany: async () => [] },
+    },
+  });
+
+  t.after(() => {
+    Object.defineProperties(prisma, {
+      user: { configurable: true, value: origUser },
+      cashbackOrder: { configurable: true, value: origCashbackOrder },
+      shopeeProductCache: { configurable: true, value: origShopeeCache },
+      trackingItem: { configurable: true, value: origTrackingItem },
+    });
+  });
+
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  // 1. /health (22/12)
+  const healthRes = await fetch(`${baseUrl}/health`);
+  assert.equal(healthRes.status, 200);
+  const healthJson = await healthRes.json();
+  assert.equal(healthJson.status, "ok");
+  assert.equal(typeof healthJson.uptimeSeconds, "number");
+
+  // 2. POST /api/auth/verify-token trả đầy đủ userId, email, name, avatar (19/12)
+  const authRes = await fetch(`${baseUrl}/api/auth/verify-token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idToken: "mock-google-id-token" }),
+  });
+  assert.equal(authRes.status, 200);
+  const authJson = await authRes.json();
+  assert.equal(authJson.success, true);
+  assert.equal(authJson.userId, "user-uuid-123");
+  assert.equal(authJson.email, "kiet.test@dealping.vn");
+  assert.equal(authJson.name, "Kiệt Trần");
+  assert.equal(authJson.avatar, "https://lh3.googleusercontent.com/avatar.png");
+  assert.equal(authJson.user.userId, "user-uuid-123");
+  assert.equal(authJson.user.name, "Kiệt Trần");
+
+  // 3. Cashback Orders API (20/12) - không crash P2003 với userId guest mới
+  const cbCreate = await cashbackService.createCashbackOrder({
+    userId: "guest_local_99",
+    orderId: "ORD_99",
+    itemId: "50162542024",
+    productName: "Chân Váy Xếp Ly",
+    cashbackAmount: 12000,
+  });
+  assert.equal(cbCreate.cashbackAmount, 12000);
+
+  const cbListRes = await fetch(`${baseUrl}/api/cashback/orders?userId=guest_local_99`);
+  assert.equal(cbListRes.status, 200);
+  const cbListJson = await cbListRes.json();
+  assert.equal(cbListJson.success, true);
+  assert.equal(cbListJson.summary.totalPending, 12000);
+
+  // 4. Chrome Extension sync (20/12) lưu variants[] + images[] + userId
+  const extRes = await fetch(`${baseUrl}/api/worker/sync-extension`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      userId: "user-uuid-123",
+      itemId: "50162542024",
+      productName: "Chân Váy Xếp Ly Vitex",
+      detectedPrice: 116580,
+      originalStrikePrice: 133657,
+      variantName: "MÀU ĐEN - M 46-51kg",
+      variants: [
+        { modelId: "m1", name: "MÀU ĐEN - S", price: 116580 },
+        { modelId: "m2", name: "MÀU ĐEN - M 46-51kg", price: 116580 },
+      ],
+      images: ["https://down-vn.img.susercontent.com/file/img-vay-1"],
+    }),
+  });
+  assert.equal(extRes.status, 200);
+  const extJson = await extRes.json();
+  assert.equal(extJson.synced, true);
+  const cached = getCachedVoucherData("50162542024");
+  assert.equal(cached.voucherPrice, 116580);
+  assert.equal(cached.variants.length, 2);
+  assert.equal(cached.userId, "user-uuid-123");
 });
