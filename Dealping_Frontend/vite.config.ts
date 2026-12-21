@@ -29,6 +29,7 @@ export default defineConfig(({ mode }) => {
       react(),
       tailwindcss(),
       figmaSiteConfiguration(siteConfiguration),
+      gscVerificationPlugin(),
       figmaErrorOverlayReplay(),
       figmaReactRefreshBoundaryFallback(),
       figmaMakeKitPlugin({ storiesGlob: '/src/**/*.stories.{ts,tsx,js,jsx}' }),
@@ -268,6 +269,7 @@ function figmaErrorOverlayReplay(): Plugin {
   }
 }
 
+
 /**
  * Reload when a module that previously defined a React Refresh boundary stops
  * defining one. This happens when an agent moves a component into a new file
@@ -367,3 +369,19 @@ function figmaMakeKitPlugin(options: { storiesGlob: string | string[] }): Plugin
     },
   }
 }
+
+/**
+ * Allows setting VITE_GSC_VERIFICATION_TOKEN in .env / Vercel Env to inject
+ * the real Google Search Console verification code automatically at build time.
+ */
+function gscVerificationPlugin(): Plugin {
+  return {
+    name: 'dealping-gsc-verification',
+    transformIndexHtml(html) {
+      const token = String(process.env.VITE_GSC_VERIFICATION_TOKEN || '').trim()
+      if (!token) return html
+      return html.replace('REPLACE_WITH_YOUR_GSC_VERIFICATION_TOKEN', token)
+    },
+  }
+}
+

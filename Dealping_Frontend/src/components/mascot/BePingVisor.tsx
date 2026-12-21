@@ -3,9 +3,11 @@ import { WAVEFORM_BAR_COUNT } from "./useBePingVoice"
 
 interface BePingVisorProps {
   isSpeaking: boolean
+  isListening?: boolean
   audioBarsRef: React.MutableRefObject<number[]>
   onTap?: () => void
   onToggleGreetingVoice?: () => void
+  onMicTap?: () => void
   size?: "mobile" | "desktop"
   className?: string
   dimmed?: boolean
@@ -21,9 +23,11 @@ interface BePingVisorProps {
  */
 export function BePingVisor({
   isSpeaking,
+  isListening = false,
   audioBarsRef,
   onTap,
   onToggleGreetingVoice,
+  onMicTap,
   size = "desktop",
   className = "",
   dimmed = false,
@@ -170,7 +174,7 @@ export function BePingVisor({
               </button>
             )}
           </div>
-          <div className="mt-1.5 flex items-center justify-between gap-2">
+          <div className="mt-1.5 flex items-center flex-wrap gap-1.5">
             <button
               type="button"
               onClick={onToggleGreetingVoice || onTap}
@@ -182,6 +186,19 @@ export function BePingVisor({
             >
               {isSpeaking ? "■ Dừng đọc" : "🔊 Nghe Bé Ping"}
             </button>
+            {onMicTap && (
+              <button
+                type="button"
+                onClick={onMicTap}
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border transition cursor-pointer ${
+                  isListening
+                    ? "bg-rose-500 text-white border-rose-300 animate-pulse"
+                    : "bg-violet-500/25 border-violet-300/50 text-violet-100 hover:bg-violet-500/35"
+                }`}
+              >
+                {isListening ? "🛑 Đang nghe..." : "🎙️ Gọi DealPing"}
+              </button>
+            )}
           </div>
           {/* Bubble Tail pointing cleanly toward Bé Ping's hat */}
           <div className="hidden lg:block absolute -bottom-1.5 left-5 w-3 h-3 rotate-45 bg-[#192848]/90 border-r border-b border-cyan-300/45" />
@@ -194,9 +211,11 @@ export function BePingVisor({
         className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full pointer-events-none blur-2xl transition-all duration-500 ${
           isDesktop ? "w-56 h-56" : "w-44 h-44"
         } ${
-          isSpeaking
-            ? "bg-gradient-to-tr from-cyan-400/35 via-sky-500/20 to-violet-500/35 scale-110"
-            : "bg-gradient-to-tr from-cyan-500/18 via-transparent to-violet-500/18 group-hover:scale-105"
+          isListening
+            ? "bg-gradient-to-tr from-rose-500/40 via-fuchsia-500/25 to-cyan-400/40 scale-115"
+            : isSpeaking
+              ? "bg-gradient-to-tr from-cyan-400/35 via-sky-500/20 to-violet-500/35 scale-110"
+              : "bg-gradient-to-tr from-cyan-500/18 via-transparent to-violet-500/18 group-hover:scale-105"
         }`}
       />
 

@@ -16,6 +16,7 @@ import {
 import {
   ArCutoutStage,
   CutoutRecord,
+  MediaPermissionGuide,
   PlaybackHandle,
   cutProductImageWithCache,
   fetchTtsDataUrl,
@@ -26,6 +27,7 @@ import {
   playTtsAudioDataUrl,
   preloadBackgroundRemoval,
   pricingService,
+  requestCameraStream,
   submitAiTryOnRequest,
   trackingApiService,
   unlockSharedAudioContext,
@@ -249,6 +251,8 @@ export function ARTryOnModal({
   // Camera & AR tracking state
   const [cameraActive, setCameraActive] = useState<boolean>(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
+  const [cameraPermissionGuide, setCameraPermissionGuide] =
+    useState<MediaPermissionGuide | null>(null)
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user")
   const [poseStatus, setPoseStatus] = useState<
     "idle" | "loading-model" | "ready" | "error"
@@ -605,41 +609,34 @@ export function ARTryOnModal({
 
   const startCamera = useCallback(
     async (mode: "user" | "environment" = facingMode) => {
-      if (
-        typeof navigator === "undefined" ||
-        !navigator.mediaDevices?.getUserMedia
-      ) {
-        setCameraError(
-          "Trình duyệt không hỗ trợ Camera trực tiếp. Hãy tải ảnh chân dung lên để thử AR!"
-        )
+      stopCameraAndLandmarker()
+      setCameraError(null)
+      setCameraPermissionGuide(null)
+      setPortraitUrl("")
+
+      const result = await requestCameraStream(mode)
+      if (!result.stream) {
+        setCameraPermissionGuide(result.guide)
+        setCameraError(result.guide.message)
+        setCameraActive(false)
         return
       }
 
-      stopCameraAndLandmarker()
-      setCameraError(null)
-      setPortraitUrl("")
-
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: mode,
-            width: { ideal: 720 },
-            height: { ideal: 960 },
-          },
-          audio: false,
-        })
-        streamRef.current = stream
+        streamRef.current = result.stream
         if (videoRef.current) {
           videoRef.current.setAttribute("playsinline", "true")
           videoRef.current.muted = true
-          videoRef.current.srcObject = stream
+          videoRef.current.srcObject = result.stream
           await videoRef.current.play()
         }
         setCameraActive(true)
         void initPoseLandmarker()
       } catch {
+        result.stream.getTracks().forEach((track) => track.stop())
+        streamRef.current = null
         setCameraError(
-          "Không mở được Camera (chưa cấp quyền hoặc máy không có webcam). Bạn có thể tải ảnh chân dung bên dưới để ướm đồ ngay!"
+          "Không khởi động được khung hình Camera. Hãy kiểm tra quyền Camera trên trình duyệt rồi bấm thử lại."
         )
         setCameraActive(false)
       }
@@ -1278,16 +1275,49 @@ export function ARTryOnModal({
                 )}
               </div>
 
-              {/* Cutout Loading Overlay */}
-              {isCutting && (
-                <div className="absolute inset-0 bg-slate-950/75 backdrop-blur-sm flex flex-col items-center justify-center p-5 text-center z-20">
-                  <Sparkles className="w-7 h-7 text-cyan-300 animate-spin mb-2" />
-                  <p className="text-xs font-bold text-white">{cutoutStatus}</p>
-                  <div className="w-48 h-1.5 rounded-full bg-white/10 mt-2.5 overflow-hidden">
-                    <div
-                      className="h-full bg-gradient-to-r from-cyan-400 to-violet-500 transition-all duration-300"
-                      style={{ width: `${cutoutProgress}%` }}
-                    />
+              {/* Camera Permission Denied / Recovery Guidance Overlay */}
+              {!cameraActive && !portraitUrl && cameraPermissionGuide && (
+                <div className="absolute inset-0 z-25 bg-slate-950/88 backdrop-blur-md p-4 flex flex-col items-center justify-center text-left overflow-y-auto">
+                  <div className="w-full max-w-sm rounded-2xl bg-[#0B1224] border border-amber-400/45 p-3.5 shadow-2xl space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-extrabold text-amber-300">
+                          ⚠️ {cameraPermissionGuide.title}
+                        </p>
+                        <p className="text-[11px] text-slate-200 mt-0.5 leading-snug">
+                          {cameraPermissionGuide.message}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setCameraPermissionGuide(null)}
+                        aria-label="Đóng hướng dẫn Camera"
+                        className="text-slate-400 hover:text-white text-xs font-bold px-1 cursor-pointer"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <ol className="space-y-1 text-[10.5px] text-cyan-100/90 list-decimal pl-4 leading-snug">
+                      {cameraPermissionGuide.steps.map((step, i) => (
+                        <li key={i}>{step}</li>
+                      ))}
+                    </ol>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void startCamera(facingMode)}
+                        className="py-1.5 px-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 text-slate-950 font-extrabold text-[11px] cursor-pointer active:scale-95 transition"
+                      >
+                        🔄 Bật lại Camera
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => portraitFileInputRef.current?.click()}
+                        className="py-1.5 px-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-[11px] cursor-pointer active:scale-95 transition"
+                      >
+                        🖼️ Tải Ảnh Thay Thế
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
