@@ -252,83 +252,118 @@ test("/api/tracking-items/preview (previewTrackingItem) ưu tiên image_ids từ
   assert.ok(preview.images.length >= 2);
 });
 
-test("TTS Service: SSML giữ nguyên giá tiền 149.000đ, escape XML và ElevenLabs ưu tiên + fallback Edge-TTS khi 429", async (t) => {
+test("TTS Service: ưu tiên VieNeu-TTS-v3-Turbo (48kHz @gradio/client + HF_TOKEN), fallback Edge-TTS SSML khi quá tải", async (t) => {
   const ssmlBody = ttsService.buildVietnameseSsmlContent(
     "Áo thun 100% Cotton <Siêu Mát>, giá chỉ 149.000đ. Chốt ngay!"
   );
   assert.match(ssmlBody, /149\.000đ\.?<break time="280ms"\/>/);
   assert.match(ssmlBody, /&lt;Siêu Mát&gt;,<break time="160ms"\/>/);
 
-  const prevKey = process.env.ELEVENLABS_API_KEY;
+  // Tự map legacy voice Edge-TTS sang preset nữ Việt của VieNeu-TTS
+  assert.equal(ttsService.resolveVieNeuVoice("vi-VN-HoaiMyNeural"), "Ngọc Huyền");
+  assert.equal(ttsService.resolveVieNeuVoice("Mai Anh"), "Mai Anh");
+
+  const prevHfToken = process.env.HF_TOKEN;
+  const prevElevenKey = process.env.ELEVENLABS_API_KEY;
+  process.env.HF_TOKEN = "hf_test_priority_token";
   process.env.ELEVENLABS_API_KEY = "test_eleven_key_123";
+  const origLoadClient = ttsService.gradioRuntime.loadClient;
+
   t.after(() => {
-    if (prevKey === undefined) delete process.env.ELEVENLABS_API_KEY;
-    else process.env.ELEVENLABS_API_KEY = prevKey;
+    ttsService.gradioRuntime.loadClient = origLoadClient;
+    if (prevHfToken === undefined) delete process.env.HF_TOKEN;
+    else process.env.HF_TOKEN = prevHfToken;
+    if (prevElevenKey === undefined) delete process.env.ELEVENLABS_API_KEY;
+    else process.env.ELEVENLABS_API_KEY = prevElevenKey;
   });
 
-  const fakeMp3 = Buffer.from("ID3-MOCK-ELEVENLABS-MP3");
-  let callCount = 0;
-  t.mock.method(axios, "post", async (url, payload, config) => {
-    callCount++;
-    assert.ok(String(url).includes("api.elevenlabs.io/v1/text-to-speech/"));
-    assert.equal(payload.model_id, "eleven_multilingual_v2");
-    assert.deepEqual(payload.voice_settings, { stability: 0.55, similarity_boost: 0.85 });
-    assert.ok(!/deal\s*ping/i.test(payload.text));
-    assert.equal(config.headers["xi-api-key"], "test_eleven_key_123");
-    if (callCount === 1) {
-      assert.match(payload.text, /Điu Ping/);
-      return { data: fakeMp3 };
+  // Mock header RIFF....WAVE như audio thật từ VieNeu-TTS-v3-Turbo (48kHz)
+  const fakeWavBuffer = Buffer.concat([
+    Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ", "binary"),
+    Buffer.from("VIENEU-MOCK-48KHZ-WAV"),
+  ]);
+  let vieNeuShouldFail = false;
+
+  ttsService.gradioRuntime.loadClient = async () => ({
+    handle_file: (x) => x,
+    Client: {
+      connect: async (spaceUrl, opts) => {
+        assert.match(spaceUrl, /pnnbao-ump-vieneu-tts-v3-turbo\.hf\.space/);
+        assert.deepEqual(opts, { token: "hf_test_priority_token" });
+        return {
+          predict: async (endpoint, payload) => {
+            assert.equal(endpoint, "/synthesize");
+            assert.equal(payload.voice, "Ngọc Huyền");
+            assert.equal(payload.ref_audio, null);
+            assert.ok(!/deal\s*ping/i.test(payload.text));
+            if (vieNeuShouldFail) {
+              throw new Error("HuggingFace VieNeu queue overloaded");
+            }
+            assert.match(payload.text, /Điu Ping/);
+            return {
+              data: [
+                {
+                  url: "https://pnnbao-ump-vieneu-tts-v3-turbo.hf.space/gradio_api/file=/tmp/mock_vieneu.wav",
+                },
+                "RTF: 0.59",
+              ],
+            };
+          },
+        };
+      },
+    },
+  });
+
+  t.mock.method(axios, "get", async (url, config) => {
+    if (String(url).includes("pnnbao-ump-vieneu-tts-v3-turbo.hf.space")) {
+      assert.equal(config.headers.Authorization, "Bearer hf_test_priority_token");
+      return {
+        headers: { "content-type": "application/octet-stream" },
+        data: fakeWavBuffer,
+      };
     }
-    const quotaErr = new Error("Request failed with status code 429");
-    quotaErr.response = { status: 429 };
-    throw quotaErr;
+    return { data: Buffer.from("FALLBACK-VI-MP3") };
   });
 
-  const elevenRes = await ttsService.synthesizeSpeech({
+  const vieNeuRes = await ttsService.synthesizeSpeech({
     text: "Chào bạn, DealPing đang săn deal áo thun siêu hời nè!",
     voice: "vi-VN-HoaiMyNeural",
   });
-  assert.equal(elevenRes.provider, "elevenlabs");
-  assert.equal(elevenRes.audioBuffer.toString(), "ID3-MOCK-ELEVENLABS-MP3");
+  assert.equal(vieNeuRes.provider, "vieneu-tts");
+  assert.equal(vieNeuRes.voice, "Ngọc Huyền");
+  assert.equal(vieNeuRes.mimeType, "audio/wav");
+  assert.match(vieNeuRes.dataUrl, /^data:audio\/wav;base64,/);
 
-  // Giả lập hết quota ElevenLabs (429) -> fallback mượt sang Edge-TTS / Google VI không văng 500
-  // Mock axios.get để Google fallback hoạt động offline an toàn nếu môi trường test chặn WS ngoài
-  t.mock.method(axios, "get", async () => ({
-    data: Buffer.from("FALLBACK-VI-MP3"),
-  }));
-
+  // Giả lập Space VieNeu-TTS quá tải -> fallback mượt sang Edge-TTS / Google VI không văng 500
+  vieNeuShouldFail = true;
   const fallbackRes = await ttsService.synthesizeSpeech({
-    text: "Câu thứ hai khi ElevenLabs hết quota 10.000 ký tự.",
+    text: "Câu thứ hai khi VieNeu Space đang bận hàng đợi.",
     voice: "vi-VN-HoaiMyNeural",
   });
   assert.ok(fallbackRes.audioBuffer.length > 0);
-  assert.notEqual(fallbackRes.provider, "elevenlabs");
+  assert.notEqual(fallbackRes.provider, "vieneu-tts");
+  assert.equal(fallbackRes.mimeType, "audio/mpeg");
 
-  // Nếu voice Library (Na15FlRRkMEDtEW4nVVP) báo 402 paid_plan_required -> tự chuyển sang voice pre-made EXAVITQu4vr4xnSDxMaL vẫn giữ ElevenLabs
-  let preMadeCalled = false;
+  // Nếu gọi explicit provider="elevenlabs" mà bị 402 paid_plan_required -> KHÔNG rơi về giọng Mỹ EXAVITQu4vr4xnSDxMaL,
+  // tự rơi về VieNeu-TTS (khi hoạt động) hoặc Edge-TTS tiếng Việt
+  vieNeuShouldFail = false;
   t.mock.method(axios, "post", async (url) => {
-    if (String(url).includes("Na15FlRRkMEDtEW4nVVP")) {
-      const err402 = new Error("Request failed with status code 402");
-      err402.response = {
-        status: 402,
-        data: Buffer.from(JSON.stringify({ detail: { code: "paid_plan_required" } })),
-      };
-      throw err402;
-    }
     if (String(url).includes("EXAVITQu4vr4xnSDxMaL")) {
-      preMadeCalled = true;
-      return { data: Buffer.from("ID3-PREMADE-SARAH-MP3") };
+      throw new Error("Không được fallback về giọng Mỹ EXAVITQu4vr4xnSDxMaL");
     }
-    throw new Error(`Unexpected POST ${url}`);
+    const err402 = new Error("Request failed with status code 402");
+    err402.response = {
+      status: 402,
+      data: Buffer.from(JSON.stringify({ detail: { code: "paid_plan_required" } })),
+    };
+    throw err402;
   });
-  const preMadeRes = await ttsService.synthesizeSpeech({
-    text: "Test tự chuyển sang giọng ElevenLabs pre-made khi 402.",
-    voice: "vi-VN-HoaiMyNeural",
+  const noAmericanAccentRes = await ttsService.synthesizeSpeech({
+    text: "Chào bạn, DealPing kiểm tra fallback không ngọng tiếng Việt.",
+    provider: "elevenlabs",
     elevenLabsVoiceId: "Na15FlRRkMEDtEW4nVVP",
   });
-  assert.equal(preMadeCalled, true);
-  assert.equal(preMadeRes.provider, "elevenlabs");
-  assert.equal(preMadeRes.voice, "EXAVITQu4vr4xnSDxMaL");
+  assert.equal(noAmericanAccentRes.provider, "vieneu-tts");
 
   const formattedPronunciation = ttsService.sanitizeSpeechText("Áo giá 149k giảm 20% so với 90d");
   assert.equal(formattedPronunciation, "Áo giá 149 nghìn giảm 20 phần trăm so với 90 ngày");

@@ -8,9 +8,28 @@ const {
   CHROMIUM_FULL_VERSION,
   generateSecMsGecToken_V2,
 } = require("node-edge-tts/dist/drm");
+const {
+  gradioRuntime,
+  withTimeout,
+  connectGradioSpace,
+} = require("../utils/huggingFaceClient");
 
 const DEFAULT_TTS_VOICE = "vi-VN-HoaiMyNeural";
 const DEFAULT_OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
+const DEFAULT_VIENEU_SPACE_URL = "https://pnnbao-ump-vieneu-tts-v3-turbo.hf.space";
+const DEFAULT_VIENEU_VOICE = "Ngọc Huyền";
+const VIENEU_SUPPORTED_VOICES = [
+  "Adam bựa",
+  "Trúc Ly",
+  "Thiện Minh",
+  "Mai Anh",
+  "Hải Đăng",
+  "Thùy Dung",
+  "Thiền Tâm Đức",
+  "Ngọc Huyền",
+  "Quang Sơn",
+  "Ngọc Trân",
+];
 const DEFAULT_ELEVENLABS_MODEL_ID = "eleven_multilingual_v2";
 const DEFAULT_ELEVENLABS_VOICE_ID = "Na15FlRRkMEDtEW4nVVP";
 const TTS_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -83,11 +102,130 @@ function splitTextChunks(text, maxLen = 180) {
   return chunks;
 }
 
-const FALLBACK_PREMADE_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
 const ENFORCED_ELEVENLABS_MODEL_ID = "eleven_multilingual_v2";
 
 function prepareElevenLabsSpeechText(text = "") {
   return String(text || "").replace(/deal\s*ping/gi, "Điu Ping");
+}
+
+function resolveVieNeuVoice(requestedVoice = "") {
+  const candidates = [
+    String(requestedVoice || "").trim(),
+    String(process.env.VIENEU_TTS_VOICE || "").trim(),
+    DEFAULT_VIENEU_VOICE,
+  ];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const matched = VIENEU_SUPPORTED_VOICES.find(
+      (v) => v.toLowerCase() === candidate.toLowerCase()
+    );
+    if (matched) return matched;
+  }
+  return DEFAULT_VIENEU_VOICE;
+}
+
+function extractGradioAudioUrl(outputItem, spaceBaseUrl) {
+  if (!outputItem) return null;
+  const cleanBase = String(spaceBaseUrl || DEFAULT_VIENEU_SPACE_URL).replace(/\/+$/, "");
+  if (typeof outputItem === "string") {
+    return outputItem.startsWith("http") || outputItem.startsWith("data:")
+      ? outputItem
+      : `${cleanBase}/gradio_api/file=${outputItem.replace(/^\/+/, "")}`;
+  }
+  if (typeof outputItem === "object") {
+    if (outputItem.url && String(outputItem.url).startsWith("http")) {
+      return outputItem.url;
+    }
+    if (outputItem.path) {
+      return `${cleanBase}/gradio_api/file=${String(outputItem.path).replace(/^\/+/, "")}`;
+    }
+  }
+  return null;
+}
+
+function detectAudioMimeType(audioBuffer, headerContentType = "", fallbackMime = "audio/mpeg") {
+  if (Buffer.isBuffer(audioBuffer) && audioBuffer.length >= 12) {
+    const sig0 = audioBuffer.subarray(0, 4).toString("ascii");
+    const sig8 = audioBuffer.subarray(8, 12).toString("ascii");
+    if (sig0 === "RIFF" && sig8 === "WAVE") return "audio/wav";
+    if (sig0 === "fLaC") return "audio/flac";
+    if (sig0 === "OggS") return "audio/ogg";
+    if (audioBuffer.subarray(0, 3).toString("ascii") === "ID3") return "audio/mpeg";
+  }
+  const cleanHeader = String(headerContentType || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (cleanHeader.startsWith("audio/") && cleanHeader !== "audio/x-unknown") {
+    return cleanHeader;
+  }
+  return fallbackMime;
+}
+
+/**
+ * Giọng nói chính tiếng Việt 48kHz siêu tự nhiên:
+ * Gọi HuggingFace Space pnnbao-ump/VieNeu-TTS-v3-Turbo qua @gradio/client (dùng kèm HF_TOKEN nếu có để ưu tiên hàng đợi)
+ */
+async function synthesizeViaVieNeuTTS({ text, voice } = {}) {
+  const targetVoice = resolveVieNeuVoice(voice);
+  const spaceUrl = (process.env.VIENEU_TTS_SPACE_URL || DEFAULT_VIENEU_SPACE_URL).trim();
+  const speechText = prepareElevenLabsSpeechText(text);
+
+  const { app, hfToken } = await connectGradioSpace(spaceUrl, {
+    timeoutMs: 12000,
+    label: "pnnbao-ump/VieNeu-TTS-v3-Turbo",
+  });
+
+  const result = await withTimeout(
+    app.predict("/synthesize", {
+      text: speechText,
+      voice: targetVoice,
+      ref_audio: null,
+    }),
+    22000,
+    "pnnbao-ump/VieNeu-TTS-v3-Turbo"
+  );
+
+  const audioUrl = extractGradioAudioUrl(result?.data?.[0], spaceUrl);
+  if (!audioUrl) {
+    throw new Error("VieNeu-TTS-v3-Turbo không trả về URL audio kết quả");
+  }
+
+  let audioBuffer;
+  let mimeType = "audio/wav";
+
+  if (audioUrl.startsWith("data:")) {
+    const match = audioUrl.match(/^data:([^;]+);base64,(.+)$/i);
+    if (!match) {
+      throw new Error("VieNeu-TTS-v3-Turbo trả về data URL không hợp lệ");
+    }
+    audioBuffer = Buffer.from(match[2], "base64");
+    mimeType = detectAudioMimeType(audioBuffer, match[1], "audio/wav");
+  } else {
+    const downloadHeaders = hfToken ? { Authorization: `Bearer ${hfToken}` } : undefined;
+    const response = await axios.get(audioUrl, {
+      responseType: "arraybuffer",
+      timeout: 12000,
+      headers: downloadHeaders,
+    });
+    audioBuffer = Buffer.from(response.data);
+    mimeType = detectAudioMimeType(
+      audioBuffer,
+      response.headers?.["content-type"],
+      "audio/wav"
+    );
+  }
+
+  if (!audioBuffer || audioBuffer.length === 0) {
+    throw new Error("VieNeu-TTS-v3-Turbo returned empty audio buffer");
+  }
+
+  return {
+    audioBuffer,
+    voice: targetVoice,
+    mimeType,
+    provider: "vieneu-tts",
+  };
 }
 
 /**
@@ -318,8 +456,8 @@ async function synthesizeViaGoogleViFallback(text) {
 
 /**
  * Tổng hợp giọng nói AI Tiếng Việt:
- *  1) Ưu tiên ElevenLabs (eleven_multilingual_v2) có ngữ điệu nhấn nhá tự nhiên khi có ELEVENLABS_API_KEY
- *  2) Dự phòng Edge-TTS (vi-VN-HoaiMyNeural) kèm SSML ngắt nghỉ thật nếu hết quota / chưa cấu hình ElevenLabs
+ *  1) Ưu tiên Repo Việt Nam pnnbao-ump/VieNeu-TTS-v3-Turbo (48kHz siêu tự nhiên) qua @gradio/client (+ HF_TOKEN nếu có)
+ *  2) Dự phòng Edge-TTS (vi-VN-HoaiMyNeural) kèm SSML ngắt nghỉ thật nếu Space quá tải / timeout
  *  3) Dự phòng cấp 3 Google Translate VI MP3 nếu Edge-TTS tạm bị giới hạn
  */
 async function synthesizeSpeech({
@@ -336,18 +474,26 @@ async function synthesizeSpeech({
     throw new Error("Thiếu nội dung text để tổng hợp giọng nói");
   }
 
+  const requestedProvider = String(provider || process.env.TTS_PROVIDER || "auto")
+    .toLowerCase()
+    .trim();
   const hasElevenLabsKey = Boolean((process.env.ELEVENLABS_API_KEY || "").trim());
-  const forceEdgeOnly = provider === "edge-tts" || provider === "edge";
-  const preferElevenLabs = hasElevenLabsKey && !forceEdgeOnly;
+  const forceEdgeOnly = requestedProvider === "edge-tts" || requestedProvider === "edge";
+  const wantsElevenLabs = requestedProvider === "elevenlabs" && hasElevenLabsKey;
 
   const resolvedEdgeVoice = voice || DEFAULT_TTS_VOICE;
+  const resolvedVieNeuVoice = resolveVieNeuVoice(voice);
   const resolvedElevenVoice =
     elevenLabsVoiceId ||
     process.env.ELEVENLABS_VOICE_ID ||
     DEFAULT_ELEVENLABS_VOICE_ID;
-  const cacheKey = `${
-    preferElevenLabs ? `eleven:${resolvedElevenVoice}` : `edge:${resolvedEdgeVoice}`
-  }|${rate}|${pitch}|${volume}|${cleanText}`;
+
+  const modeKey = forceEdgeOnly
+    ? `edge:${resolvedEdgeVoice}`
+    : wantsElevenLabs
+      ? `eleven:${resolvedElevenVoice}`
+      : `vieneu:${resolvedVieNeuVoice}|edge:${resolvedEdgeVoice}`;
+  const cacheKey = `${modeKey}|${rate}|${pitch}|${volume}|${cleanText}`;
 
   const cached = ttsAudioCache.get(cacheKey);
   if (cached && Date.now() - cached.createdAt < TTS_CACHE_TTL_MS) {
@@ -355,7 +501,7 @@ async function synthesizeSpeech({
       audioBuffer: cached.audioBuffer,
       audioBase64: cached.audioBase64,
       dataUrl: cached.dataUrl,
-      mimeType: "audio/mpeg",
+      mimeType: cached.mimeType || "audio/mpeg",
       voice: cached.voice || resolvedEdgeVoice,
       provider: cached.provider || "edge-tts",
       cached: true,
@@ -370,8 +516,9 @@ async function synthesizeSpeech({
     let audioBuffer = null;
     let usedProvider = "edge-tts";
     let usedVoice = resolvedEdgeVoice;
+    let usedMimeType = "audio/mpeg";
 
-    if (preferElevenLabs) {
+    if (wantsElevenLabs) {
       try {
         const elevenResult = await synthesizeViaElevenLabs({
           text: cleanText,
@@ -380,39 +527,31 @@ async function synthesizeSpeech({
         audioBuffer = elevenResult.audioBuffer;
         usedProvider = "elevenlabs";
         usedVoice = elevenResult.voice;
+        usedMimeType = "audio/mpeg";
       } catch (elevenErr) {
         const errStatus = elevenErr.response?.status;
-        const errRaw = elevenErr.response?.data
-          ? Buffer.from(elevenErr.response.data).toString("utf8")
-          : "";
-        // Nếu gói Free không gọi được Library Voice (402 paid_plan_required) -> tự dùng giọng pre-made Sarah trên eleven_multilingual_v2
-        if (
-          (errStatus === 402 || errRaw.includes("paid_plan_required")) &&
-          resolvedElevenVoice !== FALLBACK_PREMADE_ELEVENLABS_VOICE_ID
-        ) {
-          try {
-            console.warn(
-              `[TTS] Voice ${resolvedElevenVoice} cần gói trả phí (402), chuyển sang giọng ElevenLabs pre-made ${FALLBACK_PREMADE_ELEVENLABS_VOICE_ID} (eleven_multilingual_v2)`
-            );
-            const fallbackEleven = await synthesizeViaElevenLabs({
-              text: cleanText,
-              voiceId: FALLBACK_PREMADE_ELEVENLABS_VOICE_ID,
-            });
-            audioBuffer = fallbackEleven.audioBuffer;
-            usedProvider = "elevenlabs";
-            usedVoice = fallbackEleven.voice;
-          } catch (preErr) {
-            console.warn(
-              `[TTS] ElevenLabs lỗi/hết quota (status=${preErr.response?.status || "ERR"}), chuyển sang Edge-TTS SSML:`,
-              preErr.message
-            );
-          }
-        } else {
-          console.warn(
-            `[TTS] ElevenLabs lỗi/hết quota (status=${errStatus || "ERR"}), chuyển sang Edge-TTS SSML:`,
-            elevenErr.message
-          );
-        }
+        console.warn(
+          `[TTS] ElevenLabs lỗi/cần nâng cấp (status=${errStatus || "ERR"}), chuyển sang VieNeu-TTS / Edge-TTS:`,
+          elevenErr.message
+        );
+      }
+    }
+
+    if (!audioBuffer && !forceEdgeOnly) {
+      try {
+        const vieNeuResult = await synthesizeViaVieNeuTTS({
+          text: cleanText,
+          voice,
+        });
+        audioBuffer = vieNeuResult.audioBuffer;
+        usedProvider = vieNeuResult.provider;
+        usedVoice = vieNeuResult.voice;
+        usedMimeType = vieNeuResult.mimeType || "audio/wav";
+      } catch (vieNeuErr) {
+        console.warn(
+          "[TTS] VieNeu-TTS-v3-Turbo bận/quá tải, fallback sang Edge-TTS SSML:",
+          vieNeuErr.message
+        );
       }
     }
 
@@ -427,6 +566,7 @@ async function synthesizeSpeech({
         });
         usedProvider = "edge-tts";
         usedVoice = resolvedEdgeVoice;
+        usedMimeType = "audio/mpeg";
       } catch (firstErr) {
         try {
           await new Promise((r) => setTimeout(r, 350));
@@ -439,17 +579,19 @@ async function synthesizeSpeech({
           });
           usedProvider = "edge-tts";
           usedVoice = resolvedEdgeVoice;
+          usedMimeType = "audio/mpeg";
         } catch (retryErr) {
           console.warn("[TTS] Edge-TTS fallback sang Google VI MP3:", retryErr.message);
           audioBuffer = await synthesizeViaGoogleViFallback(cleanText);
           usedProvider = "google-vi-fallback";
           usedVoice = "vi-VN-Fallback";
+          usedMimeType = "audio/mpeg";
         }
       }
     }
 
     const audioBase64 = audioBuffer.toString("base64");
-    const dataUrl = `data:audio/mpeg;base64,${audioBase64}`;
+    const dataUrl = `data:${usedMimeType};base64,${audioBase64}`;
 
     if (ttsAudioCache.size >= MAX_TTS_CACHE_ITEMS) {
       const oldestKey = ttsAudioCache.keys().next().value;
@@ -459,6 +601,7 @@ async function synthesizeSpeech({
       audioBuffer,
       audioBase64,
       dataUrl,
+      mimeType: usedMimeType,
       voice: usedVoice,
       provider: usedProvider,
       createdAt: Date.now(),
@@ -468,7 +611,7 @@ async function synthesizeSpeech({
       audioBuffer,
       audioBase64,
       dataUrl,
-      mimeType: "audio/mpeg",
+      mimeType: usedMimeType,
       voice: usedVoice,
       provider: usedProvider,
       cached: false,
@@ -485,11 +628,17 @@ async function synthesizeSpeech({
 
 module.exports = {
   DEFAULT_TTS_VOICE,
+  DEFAULT_VIENEU_VOICE,
+  VIENEU_SUPPORTED_VOICES,
   DEFAULT_ELEVENLABS_MODEL_ID,
   DEFAULT_ELEVENLABS_VOICE_ID,
+  gradioRuntime,
+  resolveVieNeuVoice,
+  detectAudioMimeType,
   sanitizeSpeechText,
   prepareElevenLabsSpeechText,
   buildVietnameseSsmlContent,
+  synthesizeViaVieNeuTTS,
   synthesizeViaElevenLabs,
   synthesizeSpeech,
 };

@@ -2,6 +2,11 @@ const crypto = require("node:crypto");
 const axios = require("axios");
 const ApiError = require("../utils/ApiError");
 const { isBlockedHost, resolveMarketplaceReferer } = require("../utils/networkSecurity");
+const {
+  gradioRuntime,
+  withTimeout,
+  connectGradioSpace,
+} = require("../utils/huggingFaceClient");
 
 const DEFAULT_REPLICATE_IDM_VTON_VERSION =
   process.env.REPLICATE_IDM_VTON_VERSION ||
@@ -15,10 +20,6 @@ const TRYON_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_TRYON_CACHE_ITEMS = 25;
 const POLL_INTERVAL_MS = 1500;
 const MAX_POLL_WAIT_MS = 85000;
-
-const gradioRuntime = {
-  loadClient: async () => import("@gradio/client"),
-};
 
 const tryOnCache = new Map();
 const inFlightTryOn = new Map();
@@ -308,16 +309,6 @@ function extractGradioOutputImageUrl(outputItem, spaceBaseUrl) {
   return null;
 }
 
-function withTimeout(promise, ms, label) {
-  let timer;
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} vượt quá ${Math.round(ms / 1000)}s chờ phản hồi`)), ms);
-    }),
-  ]).finally(() => clearTimeout(timer));
-}
-
 /**
  * Miễn phí 100% qua @gradio/client -> HuggingFace Space yisol/IDM-VTON (/tryon)
  */
@@ -326,19 +317,15 @@ async function runViaHuggingFaceIdmVton({
   garmentImage,
   garmentDescription,
 }) {
-  const { Client, handle_file } = await gradioRuntime.loadClient();
   const [personBlob, garmentBlob] = await Promise.all([
     dataUrlOrHttpToBlob(personImage),
     dataUrlOrHttpToBlob(garmentImage),
   ]);
 
-  const hfToken = (process.env.HF_TOKEN || "").trim();
-  const connectOpts = hfToken ? { token: hfToken } : undefined;
-  const app = await withTimeout(
-    Client.connect(HF_IDM_VTON_SPACE_URL, connectOpts),
-    20000,
-    "Kết nối HuggingFace yisol/IDM-VTON"
-  );
+  const { app, handle_file } = await connectGradioSpace(HF_IDM_VTON_SPACE_URL, {
+    timeoutMs: 20000,
+    label: "yisol/IDM-VTON",
+  });
 
   const result = await withTimeout(
     app.predict("/tryon", [
@@ -373,19 +360,15 @@ async function runViaHuggingFaceIdmVton({
  * Miễn phí dự phòng qua @gradio/client -> HuggingFace Space Kwai-Kolors/Kolors-Virtual-Try-On (fn_index 2)
  */
 async function runViaHuggingFaceKolors({ personImage, garmentImage }) {
-  const { Client, handle_file } = await gradioRuntime.loadClient();
   const [personBlob, garmentBlob] = await Promise.all([
     dataUrlOrHttpToBlob(personImage),
     dataUrlOrHttpToBlob(garmentImage),
   ]);
 
-  const hfToken = (process.env.HF_TOKEN || "").trim();
-  const connectOpts = hfToken ? { token: hfToken } : undefined;
-  const app = await withTimeout(
-    Client.connect(HF_KOLORS_SPACE_URL, connectOpts),
-    20000,
-    "Kết nối HuggingFace Kwai-Kolors"
-  );
+  const { app, handle_file } = await connectGradioSpace(HF_KOLORS_SPACE_URL, {
+    timeoutMs: 20000,
+    label: "Kwai-Kolors",
+  });
 
   const result = await withTimeout(
     app.predict(2, [

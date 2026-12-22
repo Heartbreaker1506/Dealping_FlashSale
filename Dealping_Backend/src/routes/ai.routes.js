@@ -37,8 +37,9 @@ router.post(
 
 /**
  * POST /api/ai/tts
- * Giọng nói AI Bé Ping: ưu tiên ElevenLabs (eleven_multilingual_v2), dự phòng Edge-TTS SSML (vi-VN-HoaiMyNeural)
- * Hỗ trợ trả JSON chứa base64/dataUrl hoặc trả thẳng file .mp3 khi format=mp3 / Accept: audio/mpeg
+ * Giọng nói AI Bé Ping: ưu tiên HuggingFace pnnbao-ump/VieNeu-TTS-v3-Turbo (48kHz via @gradio/client),
+ * dự phòng Edge-TTS SSML (vi-VN-HoaiMyNeural) khi Space quá tải
+ * Hỗ trợ trả JSON chứa base64/dataUrl hoặc trả thẳng file audio (.wav/.mp3) khi format=wav/mp3/binary
  */
 router.post(
   "/tts",
@@ -77,18 +78,23 @@ router.post(
     const requestedFormat = String(
       req.query.format || format || responseType || ""
     ).toLowerCase();
-    const wantsBinaryMp3 =
+    const wantsBinaryAudio =
       requestedFormat === "mp3" ||
+      requestedFormat === "wav" ||
+      requestedFormat === "audio" ||
       requestedFormat === "binary" ||
       requestedFormat === "buffer" ||
-      (req.headers.accept && req.headers.accept.includes("audio/mpeg"));
+      (req.headers.accept &&
+        (req.headers.accept.includes("audio/mpeg") || req.headers.accept.includes("audio/wav")));
 
-    if (wantsBinaryMp3) {
-      res.setHeader("Content-Type", "audio/mpeg");
+    if (wantsBinaryAudio) {
+      const mimeType = result.mimeType || "audio/mpeg";
+      const fileExt = mimeType === "audio/wav" ? "wav" : "mp3";
+      res.setHeader("Content-Type", mimeType);
       res.setHeader("Content-Length", result.audioBuffer.length);
-      res.setHeader("Content-Disposition", 'inline; filename="beping-voice.mp3"');
+      res.setHeader("Content-Disposition", `inline; filename="beping-voice.${fileExt}"`);
       res.setHeader("Cache-Control", "public, max-age=1800");
-      res.setHeader("X-TTS-Provider", result.provider || "edge-tts");
+      res.setHeader("X-TTS-Provider", result.provider || "vieneu-tts");
       return res.status(200).send(result.audioBuffer);
     }
 
