@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react"
 import {
+  Mic,
+  MicOff,
   Search,
   Send,
   Shirt,
@@ -11,7 +13,9 @@ import {
 } from "lucide-react"
 import { SlotItemState } from "../../types"
 import {
+  MediaPermissionGuide,
   PlaybackHandle,
+  buildMediaPermissionGuide,
   fetchTtsDataUrl,
   fetchWithLocalhostTimeout,
   getCandidateApiBases,
@@ -20,9 +24,11 @@ import {
   openBuyLinkAndTrackCashback,
   playTtsAudioDataUrl,
   pricingService,
+  requestMicrophoneAccess,
   trackingApiService,
   unlockSharedAudioContext,
 } from "../../services"
+import { extractVoiceCommand } from "../../hooks"
 import { GlowingOrb3D } from "../ui"
 
 export interface AIRecommendedProduct {
@@ -121,9 +127,14 @@ export function AIChatDrawer({
   const [isLoading, setIsLoading] = useState(false)
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null)
+  const [isMicListening, setIsMicListening] = useState(false)
+  const [micPermissionGuide, setMicPermissionGuide] =
+    useState<MediaPermissionGuide | null>(null)
+  const [micNotice, setMicNotice] = useState<string | null>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const playbackRef = useRef<PlaybackHandle | null>(null)
+  const chatRecognitionRef = useRef<any>(null)
   const ttsSeqRef = useRef(0)
 
   const activeSlot =
@@ -210,10 +221,15 @@ export function AIChatDrawer({
   }, [messages, isLoading])
 
   useEffect(() => {
-    return () => stopAudio()
+    return () => {
+      stopAudio()
+      try {
+        chatRecognitionRef.current?.stop?.()
+      } catch {}
+    }
   }, [stopAudio])
 
-  const sendMessageToAI = async (rawPrompt: string) => {
+  const sendMessageToAI = useCallback(async (rawPrompt: string) => {
     const trimmed = rawPrompt.trim()
     if (!trimmed || isLoading) return
     unlockSharedAudioContext()
@@ -312,6 +328,130 @@ export function AIChatDrawer({
       },
     ])
     setIsLoading(false)
+  }, [isLoading, messages, speakReplyWithEdgeTts, voiceEnabled])
+
+  const stopChatMic = useCallback(() => {
+    if (chatRecognitionRef.current) {
+      try {
+        chatRecognitionRef.current.stop()
+      } catch {}
+      chatRecognitionRef.current = null
+    }
+    setIsMicListening(false)
+  }, [])
+
+  const handleToggleChatMic = async () => {
+    unlockSharedAudioContext()
+    setMicPermissionGuide(null)
+    setMicNotice(null)
+
+    if (isMicListening) {
+      stopChatMic()
+      return
+    }
+
+    stopAudio()
+    const perm = await requestMicrophoneAccess()
+    if (!perm.granted) {
+      setMicPermissionGuide(perm)
+      return
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => any
+      webkitSpeechRecognition?: new () => any
+      DealPingNativeBridge?: {
+        isSpeechRecognitionAvailable?: () => boolean
+        startSpeechRecognition?: (lang: string) => boolean
+      }
+      __onDealPingNativeSpeechResult?: (text: string) => void
+    }
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition
+
+    if (!SpeechRec) {
+      if (
+        win.DealPingNativeBridge?.isSpeechRecognitionAvailable?.() &&
+        win.DealPingNativeBridge.startSpeechRecognition
+      ) {
+        setIsMicListening(true)
+        win.__onDealPingNativeSpeechResult = (spoken: string) => {
+          setIsMicListening(false)
+          const { query } = extractVoiceCommand(spoken || "")
+          const msgToSend = query || (spoken || "").trim()
+          if (msgToSend) {
+            void sendMessageToAI(msgToSend)
+          }
+        }
+        win.DealPingNativeBridge.startSpeechRecognition("vi-VN")
+        return
+      }
+      setMicNotice(
+        "Trình duyệt này chưa hỗ trợ SpeechRecognition vi-VN. Hãy dùng Chrome/Safari mới nhất hoặc gõ trực tiếp bên dưới."
+      )
+      return
+    }
+
+    try {
+      const rec = new SpeechRec()
+      rec.lang = "vi-VN"
+      rec.interimResults = true
+      rec.continuous = false
+      rec.maxAlternatives = 1
+
+      let finalSpoken = ""
+      let submitted = false
+
+      rec.onresult = (ev: any) => {
+        let interim = ""
+        let fin = ""
+        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+          const t = ev.results[i][0]?.transcript || ""
+          if (ev.results[i].isFinal) fin += t
+          else interim += t
+        }
+        if (fin) {
+          finalSpoken = `${finalSpoken} ${fin}`.trim()
+          setInputValue(finalSpoken)
+          if (!submitted) {
+            submitted = true
+            stopChatMic()
+            const { query } = extractVoiceCommand(finalSpoken)
+            void sendMessageToAI(query || finalSpoken)
+          }
+        } else if (interim) {
+          setInputValue(`${finalSpoken} ${interim}`.trim())
+        }
+      }
+
+      rec.onerror = (ev: any) => {
+        chatRecognitionRef.current = null
+        setIsMicListening(false)
+        if (ev.error === "not-allowed" || ev.error === "service-not-allowed") {
+          setMicPermissionGuide(
+            buildMediaPermissionGuide("microphone", new Error("NotAllowedError"))
+          )
+        } else if (ev.error !== "aborted") {
+          setMicNotice("Chưa nghe rõ giọng nói. Bấm Mic để thử lại nhé!")
+        }
+      }
+
+      rec.onend = () => {
+        chatRecognitionRef.current = null
+        setIsMicListening(false)
+        if (!submitted && finalSpoken.trim()) {
+          submitted = true
+          const { query } = extractVoiceCommand(finalSpoken.trim())
+          void sendMessageToAI(query || finalSpoken.trim())
+        }
+      }
+
+      chatRecognitionRef.current = rec
+      setIsMicListening(true)
+      rec.start()
+    } catch (err) {
+      setIsMicListening(false)
+      setMicPermissionGuide(buildMediaPermissionGuide("microphone", err))
+    }
   }
 
   if (!isOpen) return null
@@ -566,8 +706,37 @@ export function AIChatDrawer({
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Dynamic Suggested Chips + Input Bar */}
+        {/* Dynamic Suggested Chips + Mic Permission Guide + Input Bar */}
         <div className="p-3 bg-[#050812] border-t border-white/10 space-y-2.5 shrink-0">
+          {micPermissionGuide && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-400/40 text-[11px] space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-extrabold text-amber-300">
+                  ⚠️ {micPermissionGuide.title}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMicPermissionGuide(null)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+              <p className="text-slate-200 leading-snug">
+                {micPermissionGuide.message}
+              </p>
+              <ul className="list-disc pl-4 text-cyan-100/90 space-y-0.5 text-[10px]">
+                {micPermissionGuide.steps.map((s, idx) => (
+                  <li key={idx}>{s}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {micNotice && !micPermissionGuide && (
+            <p className="text-[10.5px] text-amber-300 px-1">{micNotice}</p>
+          )}
+
           <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
             {latestChips.map((chip, idx) => (
               <button
@@ -589,18 +758,40 @@ export function AIChatDrawer({
             }}
             className="flex items-center gap-2"
           >
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => void handleToggleChatMic()}
+              title="Nói tiếng Việt với Bé Ping (SpeechRecognition vi-VN)"
+              aria-label="Nói bằng Micro"
+              className={`p-2.5 rounded-xl border font-bold transition cursor-pointer disabled:opacity-45 shrink-0 ${
+                isMicListening
+                  ? "bg-rose-500 border-rose-300 text-white animate-pulse shadow-lg shadow-rose-500/40"
+                  : "bg-white/10 hover:bg-cyan-500/20 border-white/15 text-cyan-200"
+              }`}
+            >
+              {isMicListening ? (
+                <MicOff className="w-4 h-4" />
+              ) : (
+                <Mic className="w-4 h-4" />
+              )}
+            </button>
             <input
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder="Hỏi Bé Ping tìm deal, so sánh giá hoặc mặc thử AR..."
-              className="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-xs text-white placeholder:text-slate-500 outline-none focus:border-cyan-400 transition"
+              placeholder={
+                isMicListening
+                  ? "🎙️ Đang nghe bạn nói tiếng Việt..."
+                  : "Hỏi Bé Ping hoặc bấm Mic nói..."
+              }
+              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/15 text-xs text-white placeholder:text-slate-500 outline-none focus:border-cyan-400 transition"
             />
             <button
               type="submit"
               disabled={!inputValue.trim() || isLoading}
               aria-label="Gửi tin nhắn cho Bé Ping AI"
-              className="p-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 text-slate-950 font-black shadow-lg active:scale-95 transition disabled:opacity-45 cursor-pointer"
+              className="p-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-violet-500 text-slate-950 font-black shadow-lg active:scale-95 transition disabled:opacity-45 cursor-pointer shrink-0"
             >
               <Send className="w-4 h-4" />
             </button>
