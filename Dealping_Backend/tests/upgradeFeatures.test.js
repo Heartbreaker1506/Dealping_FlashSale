@@ -272,8 +272,11 @@ test("TTS Service: SSML giữ nguyên giá tiền 149.000đ, escape XML và Elev
     callCount++;
     assert.ok(String(url).includes("api.elevenlabs.io/v1/text-to-speech/"));
     assert.equal(payload.model_id, "eleven_multilingual_v2");
+    assert.deepEqual(payload.voice_settings, { stability: 0.55, similarity_boost: 0.85 });
+    assert.ok(!/deal\s*ping/i.test(payload.text));
     assert.equal(config.headers["xi-api-key"], "test_eleven_key_123");
     if (callCount === 1) {
+      assert.match(payload.text, /Điu Ping/);
       return { data: fakeMp3 };
     }
     const quotaErr = new Error("Request failed with status code 429");
@@ -282,7 +285,7 @@ test("TTS Service: SSML giữ nguyên giá tiền 149.000đ, escape XML và Elev
   });
 
   const elevenRes = await ttsService.synthesizeSpeech({
-    text: "Chào bạn, áo thun đang giảm giá siêu hời nè!",
+    text: "Chào bạn, DealPing đang săn deal áo thun siêu hời nè!",
     voice: "vi-VN-HoaiMyNeural",
   });
   assert.equal(elevenRes.provider, "elevenlabs");

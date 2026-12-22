@@ -84,14 +84,18 @@ function splitTextChunks(text, maxLen = 180) {
 }
 
 const FALLBACK_PREMADE_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
+const ENFORCED_ELEVENLABS_MODEL_ID = "eleven_multilingual_v2";
+
+function prepareElevenLabsSpeechText(text = "") {
+  return String(text || "").replace(/deal\s*ping/gi, "Điu Ping");
+}
 
 /**
- * Giọng nói chính ElevenLabs (eleven_multilingual_v2) có ngữ điệu tự nhiên & nhấn nhá tiếng Việt
+ * Giọng nói chính ElevenLabs — ép cứng model eleven_multilingual_v2 để đọc chuẩn dấu tiếng Việt
  */
 async function synthesizeViaElevenLabs({
   text,
   voiceId = process.env.ELEVENLABS_VOICE_ID || DEFAULT_ELEVENLABS_VOICE_ID,
-  modelId = process.env.ELEVENLABS_MODEL_ID || DEFAULT_ELEVENLABS_MODEL_ID,
 } = {}) {
   const apiKey = (process.env.ELEVENLABS_API_KEY || "").trim();
   if (!apiKey) {
@@ -99,6 +103,7 @@ async function synthesizeViaElevenLabs({
   }
 
   const targetVoiceId = (voiceId || DEFAULT_ELEVENLABS_VOICE_ID).trim();
+  const elevenText = prepareElevenLabsSpeechText(text);
   const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(
     targetVoiceId
   )}?output_format=mp3_44100_128`;
@@ -106,13 +111,11 @@ async function synthesizeViaElevenLabs({
   const response = await axios.post(
     url,
     {
-      text,
-      model_id: modelId || DEFAULT_ELEVENLABS_MODEL_ID,
+      text: elevenText,
+      model_id: ENFORCED_ELEVENLABS_MODEL_ID,
       voice_settings: {
-        stability: 0.45,
-        similarity_boost: 0.78,
-        style: 0.35,
-        use_speaker_boost: true,
+        stability: 0.55,
+        similarity_boost: 0.85,
       },
     },
     {
@@ -134,7 +137,7 @@ async function synthesizeViaElevenLabs({
   return {
     audioBuffer,
     voice: targetVoiceId,
-    modelId: modelId || DEFAULT_ELEVENLABS_MODEL_ID,
+    modelId: ENFORCED_ELEVENLABS_MODEL_ID,
   };
 }
 
@@ -485,6 +488,7 @@ module.exports = {
   DEFAULT_ELEVENLABS_MODEL_ID,
   DEFAULT_ELEVENLABS_VOICE_ID,
   sanitizeSpeechText,
+  prepareElevenLabsSpeechText,
   buildVietnameseSsmlContent,
   synthesizeViaElevenLabs,
   synthesizeSpeech,
