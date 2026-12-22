@@ -517,7 +517,7 @@ export async function submitAiTryOnRequest(params: {
 
   for (const url of candidateUrls) {
     const controller = new AbortController()
-    const timeoutMs = url.includes("localhost") ? 65000 : 65000
+    const timeoutMs = 95000
     const timer =
       typeof window !== "undefined"
         ? window.setTimeout(() => controller.abort(), timeoutMs)

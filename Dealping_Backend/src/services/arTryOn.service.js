@@ -7,12 +7,18 @@ const DEFAULT_REPLICATE_IDM_VTON_VERSION =
   process.env.REPLICATE_IDM_VTON_VERSION ||
   "0513734a452173b8173e907e3a59d19a36266e55b48528559432bd21c7d7e985";
 const DEFAULT_FASHN_MODEL_NAME = process.env.FASHN_MODEL_NAME || "tryon-v1.6";
+const HF_IDM_VTON_SPACE_URL = "https://yisol-idm-vton.hf.space";
+const HF_KOLORS_SPACE_URL = "https://kwai-kolors-kolors-virtual-try-on.hf.space";
 
 const MAX_TRYON_IMAGE_BYTES = 12 * 1024 * 1024;
 const TRYON_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_TRYON_CACHE_ITEMS = 25;
 const POLL_INTERVAL_MS = 1500;
-const MAX_POLL_WAIT_MS = 55000;
+const MAX_POLL_WAIT_MS = 85000;
+
+const gradioRuntime = {
+  loadClient: async () => import("@gradio/client"),
+};
 
 const tryOnCache = new Map();
 const inFlightTryOn = new Map();
@@ -265,6 +271,145 @@ async function runViaReplicateIdmVton({
   throw new Error("Replicate IDM-VTON vượt quá thời gian chờ phản hồi");
 }
 
+async function dataUrlOrHttpToBlob(imageInput) {
+  const raw = String(imageInput || "").trim();
+  if (raw.startsWith("data:image/")) {
+    const match = raw.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+    if (!match) {
+      throw new Error("Dữ liệu ảnh base64 không hợp lệ");
+    }
+    const buf = Buffer.from(match[2], "base64");
+    return new Blob([buf], { type: match[1] });
+  }
+  const res = await axios.get(raw, {
+    responseType: "arraybuffer",
+    timeout: 12000,
+    maxContentLength: MAX_TRYON_IMAGE_BYTES,
+  });
+  const mime = String(res.headers["content-type"] || "image/jpeg").split(";")[0].trim();
+  return new Blob([Buffer.from(res.data)], { type: mime });
+}
+
+function extractGradioOutputImageUrl(outputItem, spaceBaseUrl) {
+  if (!outputItem) return null;
+  if (typeof outputItem === "string") {
+    return outputItem.startsWith("http") || outputItem.startsWith("data:")
+      ? outputItem
+      : `${spaceBaseUrl}/file=${outputItem.replace(/^\/+/, "")}`;
+  }
+  if (typeof outputItem === "object") {
+    if (outputItem.url && String(outputItem.url).startsWith("http")) {
+      return outputItem.url;
+    }
+    if (outputItem.path) {
+      return `${spaceBaseUrl}/file=${String(outputItem.path).replace(/^\/+/, "")}`;
+    }
+  }
+  return null;
+}
+
+function withTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} vượt quá ${Math.round(ms / 1000)}s chờ phản hồi`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Miễn phí 100% qua @gradio/client -> HuggingFace Space yisol/IDM-VTON (/tryon)
+ */
+async function runViaHuggingFaceIdmVton({
+  personImage,
+  garmentImage,
+  garmentDescription,
+}) {
+  const { Client, handle_file } = await gradioRuntime.loadClient();
+  const [personBlob, garmentBlob] = await Promise.all([
+    dataUrlOrHttpToBlob(personImage),
+    dataUrlOrHttpToBlob(garmentImage),
+  ]);
+
+  const hfToken = (process.env.HF_TOKEN || "").trim();
+  const connectOpts = hfToken ? { token: hfToken } : undefined;
+  const app = await withTimeout(
+    Client.connect(HF_IDM_VTON_SPACE_URL, connectOpts),
+    20000,
+    "Kết nối HuggingFace yisol/IDM-VTON"
+  );
+
+  const result = await withTimeout(
+    app.predict("/tryon", [
+      {
+        background: handle_file(personBlob),
+        layers: [],
+        composite: null,
+      },
+      handle_file(garmentBlob),
+      garmentDescription || "Fashion garment top",
+      true,
+      true,
+      30,
+      42,
+    ]),
+    MAX_POLL_WAIT_MS,
+    "HuggingFace yisol/IDM-VTON"
+  );
+
+  const outUrl = extractGradioOutputImageUrl(result?.data?.[0], HF_IDM_VTON_SPACE_URL);
+  if (!outUrl) {
+    throw new Error("HuggingFace yisol/IDM-VTON không trả về URL ảnh kết quả");
+  }
+  return {
+    resultImageUrl: outUrl,
+    predictionId: "hf-idm-vton",
+    provider: "hf-idm-vton",
+  };
+}
+
+/**
+ * Miễn phí dự phòng qua @gradio/client -> HuggingFace Space Kwai-Kolors/Kolors-Virtual-Try-On (fn_index 2)
+ */
+async function runViaHuggingFaceKolors({ personImage, garmentImage }) {
+  const { Client, handle_file } = await gradioRuntime.loadClient();
+  const [personBlob, garmentBlob] = await Promise.all([
+    dataUrlOrHttpToBlob(personImage),
+    dataUrlOrHttpToBlob(garmentImage),
+  ]);
+
+  const hfToken = (process.env.HF_TOKEN || "").trim();
+  const connectOpts = hfToken ? { token: hfToken } : undefined;
+  const app = await withTimeout(
+    Client.connect(HF_KOLORS_SPACE_URL, connectOpts),
+    20000,
+    "Kết nối HuggingFace Kwai-Kolors"
+  );
+
+  const result = await withTimeout(
+    app.predict(2, [
+      handle_file(personBlob),
+      handle_file(garmentBlob),
+      0,
+      true,
+    ]),
+    MAX_POLL_WAIT_MS,
+    "HuggingFace Kwai-Kolors"
+  );
+
+  const outUrl = extractGradioOutputImageUrl(result?.data?.[0], HF_KOLORS_SPACE_URL);
+  if (!outUrl) {
+    const errDetail = result?.data?.[2] ? `: ${result.data[2]}` : "";
+    throw new Error(`HuggingFace Kwai-Kolors không trả về ảnh kết quả${errDetail}`);
+  }
+  return {
+    resultImageUrl: outUrl,
+    predictionId: "hf-kolors",
+    provider: "hf-kolors",
+  };
+}
+
 function resolveProviderOrder(requestedProvider) {
   const reqP = String(requestedProvider || process.env.AR_TRYON_PROVIDER || "auto")
     .toLowerCase()
@@ -272,17 +417,23 @@ function resolveProviderOrder(requestedProvider) {
   const hasFashn = Boolean((process.env.FASHN_API_KEY || "").trim());
   const hasReplicate = Boolean((process.env.REPLICATE_API_TOKEN || "").trim());
 
+  if (reqP === "hf-idm-vton" || reqP === "idm-vton") return ["hf-idm-vton"];
+  if (reqP === "hf-kolors" || reqP === "kolors") return ["hf-kolors"];
+  if (reqP === "huggingface" || reqP === "gradio" || reqP === "free") {
+    return ["hf-idm-vton", "hf-kolors"];
+  }
   if (reqP === "fashn") return hasFashn ? ["fashn"] : [];
   if (reqP === "replicate") return hasReplicate ? ["replicate"] : [];
 
-  const order = [];
+  // Mặc định ưu tiên miễn phí HuggingFace Spaces trước, sau đó mới fallback key trả phí nếu có
+  const order = ["hf-idm-vton", "hf-kolors"];
   if (hasFashn) order.push("fashn");
   if (hasReplicate) order.push("replicate");
   return order;
 }
 
 /**
- * Chạy AI Virtual Try-On qua Fashn.ai hoặc Replicate IDM-VTON với auto-fallback & RAM cache
+ * Chạy AI Virtual Try-On miễn phí qua @gradio/client (HuggingFace Spaces) hoặc Fashn.ai / Replicate với RAM cache
  */
 async function generateVirtualTryOn({
   personImage,
@@ -301,7 +452,7 @@ async function generateVirtualTryOn({
   if (providerOrder.length === 0) {
     throw new ApiError(
       503,
-      "Chưa cấu hình FASHN_API_KEY hoặc REPLICATE_API_TOKEN cho AI Try-On. Vui lòng thêm key vào biến môi trường Backend."
+      "Provider AI Try-On được yêu cầu chưa được cấu hình key."
     );
   }
 
@@ -329,19 +480,32 @@ async function generateVirtualTryOn({
     let lastError = null;
     for (const p of providerOrder) {
       try {
-        const result =
-          p === "fashn"
-            ? await runViaFashnAi({
-                modelImage: preparedPerson,
-                garmentImage: preparedGarment,
-                category,
-              })
-            : await runViaReplicateIdmVton({
-                humanImage: preparedPerson,
-                garmentImage: preparedGarment,
-                garmentDescription,
-                category,
-              });
+        let result;
+        if (p === "hf-idm-vton") {
+          result = await runViaHuggingFaceIdmVton({
+            personImage: preparedPerson,
+            garmentImage: preparedGarment,
+            garmentDescription,
+          });
+        } else if (p === "hf-kolors") {
+          result = await runViaHuggingFaceKolors({
+            personImage: preparedPerson,
+            garmentImage: preparedGarment,
+          });
+        } else if (p === "fashn") {
+          result = await runViaFashnAi({
+            modelImage: preparedPerson,
+            garmentImage: preparedGarment,
+            category,
+          });
+        } else {
+          result = await runViaReplicateIdmVton({
+            humanImage: preparedPerson,
+            garmentImage: preparedGarment,
+            garmentDescription,
+            category,
+          });
+        }
 
         if (tryOnCache.size >= MAX_TRYON_CACHE_ITEMS) {
           const oldestKey = tryOnCache.keys().next().value;
@@ -365,7 +529,7 @@ async function generateVirtualTryOn({
 
     throw new ApiError(
       502,
-      `Không thể xử lý AI Try-On lúc này: ${lastError?.message || "Lỗi kết nối API Try-On"}`
+      `Không thể xử lý AI Try-On lúc này: ${lastError?.message || "HuggingFace Space đang bận hoặc quá tải"}`
     );
   })();
 
@@ -382,6 +546,9 @@ module.exports = {
   prepareImageForVton,
   normalizeCategoryForFashn,
   normalizeCategoryForReplicate,
+  runViaHuggingFaceIdmVton,
+  runViaHuggingFaceKolors,
   runViaFashnAi,
   runViaReplicateIdmVton,
+  gradioRuntime,
 };

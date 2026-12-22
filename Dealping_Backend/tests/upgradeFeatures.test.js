@@ -301,11 +301,37 @@ test("TTS Service: SSML giữ nguyên giá tiền 149.000đ, escape XML và Elev
   assert.ok(fallbackRes.audioBuffer.length > 0);
   assert.notEqual(fallbackRes.provider, "elevenlabs");
 
+  // Nếu voice Library (Na15FlRRkMEDtEW4nVVP) báo 402 paid_plan_required -> tự chuyển sang voice pre-made EXAVITQu4vr4xnSDxMaL vẫn giữ ElevenLabs
+  let preMadeCalled = false;
+  t.mock.method(axios, "post", async (url) => {
+    if (String(url).includes("Na15FlRRkMEDtEW4nVVP")) {
+      const err402 = new Error("Request failed with status code 402");
+      err402.response = {
+        status: 402,
+        data: Buffer.from(JSON.stringify({ detail: { code: "paid_plan_required" } })),
+      };
+      throw err402;
+    }
+    if (String(url).includes("EXAVITQu4vr4xnSDxMaL")) {
+      preMadeCalled = true;
+      return { data: Buffer.from("ID3-PREMADE-SARAH-MP3") };
+    }
+    throw new Error(`Unexpected POST ${url}`);
+  });
+  const preMadeRes = await ttsService.synthesizeSpeech({
+    text: "Test tự chuyển sang giọng ElevenLabs pre-made khi 402.",
+    voice: "vi-VN-HoaiMyNeural",
+    elevenLabsVoiceId: "Na15FlRRkMEDtEW4nVVP",
+  });
+  assert.equal(preMadeCalled, true);
+  assert.equal(preMadeRes.provider, "elevenlabs");
+  assert.equal(preMadeRes.voice, "EXAVITQu4vr4xnSDxMaL");
+
   const formattedPronunciation = ttsService.sanitizeSpeechText("Áo giá 149k giảm 20% so với 90d");
   assert.equal(formattedPronunciation, "Áo giá 149 nghìn giảm 20 phần trăm so với 90 ngày");
 });
 
-test("POST /api/ar/try-on & arTryOn.service: SSRF guard, inline Shopee garment, Fashn.ai + Replicate fallback & >100KB payload", async (t) => {
+test("POST /api/ar/try-on & arTryOn.service: SSRF guard, @gradio/client miễn phí yisol/IDM-VTON -> Kwai-Kolors & fallback trả phí", async (t) => {
   await assert.rejects(
     () =>
       arTryOnService.prepareImageForVton("http://127.0.0.1:8080/secret.png", "personImage"),
@@ -317,26 +343,16 @@ test("POST /api/ar/try-on & arTryOn.service: SSRF guard, inline Shopee garment, 
   delete process.env.FASHN_API_KEY;
   delete process.env.REPLICATE_API_TOKEN;
 
+  const origLoadClient = arTryOnService.gradioRuntime.loadClient;
   t.after(() => {
+    arTryOnService.gradioRuntime.loadClient = origLoadClient;
     if (prevFashn === undefined) delete process.env.FASHN_API_KEY;
     else process.env.FASHN_API_KEY = prevFashn;
     if (prevRep === undefined) delete process.env.REPLICATE_API_TOKEN;
     else process.env.REPLICATE_API_TOKEN = prevRep;
   });
 
-  await assert.rejects(
-    () =>
-      arTryOnService.generateVirtualTryOn({
-        personImage: "data:image/png;base64,iVBORw0KGgo=",
-        garmentImage: "data:image/png;base64,iVBORw0KGgo=",
-      }),
-    (err) => err.statusCode === 503
-  );
-
-  process.env.FASHN_API_KEY = "test_fashn_key";
-  process.env.REPLICATE_API_TOKEN = "test_rep_token";
-
-  let fashnRunAttempts = 0;
+  // Mock Shopee CDN tải ảnh áo + mock @gradio/client không cần FASHN_API_KEY hay REPLICATE_API_TOKEN
   t.mock.method(axios, "get", async (url, config) => {
     if (String(url).includes("down-vn.img.susercontent.com")) {
       assert.equal(config.headers.Referer, "https://shopee.vn/");
@@ -345,42 +361,38 @@ test("POST /api/ar/try-on & arTryOn.service: SSRF guard, inline Shopee garment, 
         data: Buffer.from("MOCK-SHOPEE-SHIRT-JPEG"),
       };
     }
-    if (String(url).includes("api.fashn.ai/v1/status/job_fashn_1")) {
-      return {
-        data: {
-          id: "job_fashn_1",
-          status: "completed",
-          output: ["https://cdn.fashn.ai/outputs/tryon_ok.png"],
-        },
-      };
-    }
     throw new Error(`Unexpected GET ${url}`);
   });
 
-  t.mock.method(axios, "post", async (url, payload) => {
-    if (String(url).includes("api.fashn.ai/v1/run")) {
-      fashnRunAttempts++;
-      assert.ok(payload.inputs.garment_image.startsWith("data:image/jpeg;base64,"));
-      if (fashnRunAttempts === 1) {
-        return { data: { id: "job_fashn_1", status: "starting" } };
-      }
-      throw new Error("Fashn GPU busy");
-    }
-    if (String(url).includes("api.replicate.com/v1/predictions")) {
-      assert.ok(payload.input.human_img.startsWith("data:image/png;base64,"));
-      assert.ok(payload.input.garm_img.startsWith("data:image/jpeg;base64,"));
-      return {
-        data: {
-          id: "rep_pred_1",
-          status: "succeeded",
-          output: ["https://replicate.delivery/pbxt/idm_vton_ok.png"],
+  let idmAttempts = 0;
+  arTryOnService.gradioRuntime.loadClient = async () => ({
+    handle_file: (blob) => ({ mockedGradioFile: true, size: blob.size }),
+    Client: {
+      connect: async (spaceUrl) => ({
+        predict: async (endpoint, payload) => {
+          if (String(spaceUrl).includes("yisol-idm-vton")) {
+            idmAttempts++;
+            assert.equal(endpoint, "/tryon");
+            assert.equal(payload.length, 7);
+            assert.ok(payload[0]?.background?.mockedGradioFile);
+            assert.ok(payload[1]?.mockedGradioFile);
+            if (idmAttempts === 1) {
+              return { data: [{ url: "https://yisol-idm-vton.hf.space/file=/tmp/free_idm_ok.png" }] };
+            }
+            throw new Error("HF yisol/IDM-VTON queue full");
+          }
+          if (String(spaceUrl).includes("kwai-kolors")) {
+            assert.equal(endpoint, 2);
+            assert.equal(payload.length, 4);
+            return { data: [{ url: "https://kwai-kolors-kolors-virtual-try-on.hf.space/file=/tmp/free_kolors_ok.png" }] };
+          }
+          throw new Error(`Unexpected Space ${spaceUrl}`);
         },
-      };
-    }
-    throw new Error(`Unexpected POST ${url}`);
+      }),
+    },
   });
 
-  // Lần 1: Gọi HTTP POST /api/ar/try-on qua Express với ảnh người > 130KB base64 để kiểm tra limit 15mb
+  // Lần 1: Gọi HTTP POST /api/ar/try-on qua Express (>130KB base64, KHÔNG có key trả phí) -> chạy yisol/IDM-VTON miễn phí
   const largeBase64Payload = "A".repeat(140000);
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -399,16 +411,19 @@ test("POST /api/ar/try-on & arTryOn.service: SSRF guard, inline Shopee garment, 
   assert.equal(res.status, 200);
   const json = await res.json();
   assert.equal(json.success, true);
-  assert.equal(json.provider, "fashn");
-  assert.equal(json.resultImageUrl, "https://cdn.fashn.ai/outputs/tryon_ok.png");
+  assert.equal(json.provider, "hf-idm-vton");
+  assert.equal(json.resultImageUrl, "https://yisol-idm-vton.hf.space/file=/tmp/free_idm_ok.png");
 
-  // Lần 2: Fashn.ai báo lỗi -> tự động fallback sang Replicate IDM-VTON
-  const fallbackTryOn = await arTryOnService.generateVirtualTryOn({
+  // Lần 2: yisol/IDM-VTON quá tải -> tự động fallback miễn phí sang Kwai-Kolors/Kolors-Virtual-Try-On
+  const kolorsFallback = await arTryOnService.generateVirtualTryOn({
     personImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
     garmentImage: "https://down-vn.img.susercontent.com/file/vn-11134207-7ras8-md1ko4wd5qosc4",
   });
-  assert.equal(fallbackTryOn.provider, "replicate");
-  assert.equal(fallbackTryOn.resultImageUrl, "https://replicate.delivery/pbxt/idm_vton_ok.png");
+  assert.equal(kolorsFallback.provider, "hf-kolors");
+  assert.equal(
+    kolorsFallback.resultImageUrl,
+    "https://kwai-kolors-kolors-virtual-try-on.hf.space/file=/tmp/free_kolors_ok.png"
+  );
 });
 
 test("Shopee scraper fallback (warifp_Shopee_Scrape + BeeCost): giữ nguyên giá 149000, trích xuất images[] và variants[]", async (t) => {

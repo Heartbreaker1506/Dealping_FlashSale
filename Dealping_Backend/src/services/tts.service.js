@@ -12,7 +12,7 @@ const {
 const DEFAULT_TTS_VOICE = "vi-VN-HoaiMyNeural";
 const DEFAULT_OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
 const DEFAULT_ELEVENLABS_MODEL_ID = "eleven_multilingual_v2";
-const DEFAULT_ELEVENLABS_VOICE_ID = "21m00Tcm4TlvDq8ikWAM";
+const DEFAULT_ELEVENLABS_VOICE_ID = "Na15FlRRkMEDtEW4nVVP";
 const TTS_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_TTS_CACHE_ITEMS = 60;
 
@@ -83,6 +83,8 @@ function splitTextChunks(text, maxLen = 180) {
   return chunks;
 }
 
+const FALLBACK_PREMADE_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL";
+
 /**
  * Giọng nói chính ElevenLabs (eleven_multilingual_v2) có ngữ điệu tự nhiên & nhấn nhá tiếng Việt
  */
@@ -120,7 +122,7 @@ async function synthesizeViaElevenLabs({
         Accept: "audio/mpeg",
       },
       responseType: "arraybuffer",
-      timeout: 12000,
+      timeout: 17000,
     }
   );
 
@@ -377,10 +379,37 @@ async function synthesizeSpeech({
         usedVoice = elevenResult.voice;
       } catch (elevenErr) {
         const errStatus = elevenErr.response?.status;
-        console.warn(
-          `[TTS] ElevenLabs lỗi/hết quota (status=${errStatus || "ERR"}), chuyển sang Edge-TTS SSML:`,
-          elevenErr.message
-        );
+        const errRaw = elevenErr.response?.data
+          ? Buffer.from(elevenErr.response.data).toString("utf8")
+          : "";
+        // Nếu gói Free không gọi được Library Voice (402 paid_plan_required) -> tự dùng giọng pre-made Sarah trên eleven_multilingual_v2
+        if (
+          (errStatus === 402 || errRaw.includes("paid_plan_required")) &&
+          resolvedElevenVoice !== FALLBACK_PREMADE_ELEVENLABS_VOICE_ID
+        ) {
+          try {
+            console.warn(
+              `[TTS] Voice ${resolvedElevenVoice} cần gói trả phí (402), chuyển sang giọng ElevenLabs pre-made ${FALLBACK_PREMADE_ELEVENLABS_VOICE_ID} (eleven_multilingual_v2)`
+            );
+            const fallbackEleven = await synthesizeViaElevenLabs({
+              text: cleanText,
+              voiceId: FALLBACK_PREMADE_ELEVENLABS_VOICE_ID,
+            });
+            audioBuffer = fallbackEleven.audioBuffer;
+            usedProvider = "elevenlabs";
+            usedVoice = fallbackEleven.voice;
+          } catch (preErr) {
+            console.warn(
+              `[TTS] ElevenLabs lỗi/hết quota (status=${preErr.response?.status || "ERR"}), chuyển sang Edge-TTS SSML:`,
+              preErr.message
+            );
+          }
+        } else {
+          console.warn(
+            `[TTS] ElevenLabs lỗi/hết quota (status=${errStatus || "ERR"}), chuyển sang Edge-TTS SSML:`,
+            elevenErr.message
+          );
+        }
       }
     }
 

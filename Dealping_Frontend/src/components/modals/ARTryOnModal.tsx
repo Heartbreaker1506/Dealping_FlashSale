@@ -1414,7 +1414,7 @@ export function ARTryOnModal({
                 <span>
                   {aiTryOnLoading
                     ? "Đang render ảnh mặc thật..."
-                    : "✨ Mặc Thử AI Siêu Thực (Fashn / IDM-VTON)"}
+                    : "✨ Mặc Thử AI Siêu Thực (IDM-VTON Free)"}
                 </span>
               </button>
 
