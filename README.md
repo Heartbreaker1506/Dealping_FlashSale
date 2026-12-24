@@ -1,235 +1,249 @@
 <div align="center">
 
-# ⚡ DEALPING — FLASH SALE PRICE TRACKER 🎯
-### *Hệ Thống Săn Deal Đáy Đa Sàn Tự Động & Cảnh Báo Sập Giá Tức Thì 24/7*
+# ⚡ DEALPING — AI FLASH SALE & SMART SHOPPING RADAR
+
+### *Nền tảng Soi Đáy Giá 90 Ngày, Săn Deal Đa Sàn 24/7, Trợ Lý AI Bé Ping & Thử Đồ AR*
 
 <br/>
 
-[![Status](https://img.shields.io/badge/Status-Active_Production-00E676?style=for-the-badge&logo=statuspage&logoColor=white)](https://github.com/Heartbreaker1506/Dealping_FlashSale)
+[![Live App](https://img.shields.io/badge/Live-dealpingapp.com-FF5722?style=for-the-badge&logo=vercel&logoColor=white)](https://dealpingapp.com)
 [![Node.js](https://img.shields.io/badge/Node.js_20-339933?style=for-the-badge&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![React](https://img.shields.io/badge/React_19-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript_5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Prisma](https://img.shields.io/badge/Prisma_ORM-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![TailwindCSS](https://img.shields.io/badge/TailwindCSS_4-06B6D4?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge&logo=opensourceinitiative&logoColor=white)](LICENSE)
 
 <br/>
 
-> 💡 **"Dán link sản phẩm. Đặt giá mong muốn. Radar quét 24/7 và hú còi đánh thức điện thoại ngay khi sàn sập giá!"**
+> **Dán link sản phẩm — Soi lịch sử giá 90 ngày — Nhận cảnh báo sập giá tức thì & hoàn tiền đa sàn.**
 
-[🚀 Xem Bản Trực Tiếp](#-demo--truy-cập-nhanh) • [✨ Tính Năng Nổi Bật](#-tính-năng-nổi-bật) • [🏗️ Kiến Trúc Hệ Thống](#-kiến-trúc-hệ-thống) • [⚡ Cài Đặt Nhanh](#-hướng-dẫn-cài-đặt--vận-hành) • [📡 Danh Sách API](#-api-endpoints)
-
----
+[Truy Cập Ứng Dụng](https://dealpingapp.com) • [Tính Năng](#-tính-năng-cốt-lõi) • [Kiến Trúc](#-kiến-trúc-hệ-thống) • [Cài Đặt Nhanh](#-cài-đặt--chạy-local) • [API](#-api-endpoints-chính)
 
 </div>
 
-## 📌 Tổng Quan Dự Án
+---
 
-**DealPing** là giải pháp phần mềm thông minh đa nền tảng (Web App Mobile-first & Hybrid Mobile) giúp người tiêu dùng giải quyết triệt để vấn đề:
-1. **Bị "hớ giá" hoặc gặp "sale ảo"**: Đẩy giá niêm yết lên cao rồi gắn mác giảm giá sâu.
-2. **Mất thời gian canh sale**: Phải thức khuya lúc 0h, 12h, liên tục F5 trang để giật deal chớp nhoáng.
-3. **Bỏ lỡ voucher chạm đáy**: Khi voucher sàn vừa mở thì sản phẩm đã hết hàng.
+## 📌 Tổng Quan
 
-Với **DealPing**, người dùng chỉ cần **dán link** sản phẩm từ **Shopee**, **TikTok Shop** hoặc **Lazada**. Radar thông minh sẽ liên tục rà soát giá thời gian thực, lưu trữ lịch sử biến động và kích hoạt **hệ thống báo động đa tầng (Còi hú Web Audio Synthesizer, Dynamic Island Banner và Web Push Notification)** đánh thức điện thoại ngay cả khi tắt màn hình.
+**DealPing** là hệ sinh thái hỗ trợ mua sắm thông minh (Web App, Hybrid Mobile Capacitor & Chrome Extension Manifest V3) giúp người mua hàng trên **Shopee**, **TikTok Shop** và **Lazada**:
 
-> 🎓 Dự án được nghiên cứu và phát triển trong khuôn khổ môn học **EXE101 — Khởi Nghiệp Đổi Mới Sáng Tạo (FA26)** tại **Trường Đại học FPT**.
+1. **Nhận diện Sale Ảo & Giá Mồi:** Đối chiếu giá hiện tại với thống kê đáy/trung vị/đỉnh **90 ngày** và tách đúng phân loại sản phẩm thay vì hiển thị giá mồi thấp giả.
+2. **Bắt Giá Sau Voucher Thực Tế:** Kết hợp Chrome Extension Worker đọc giá hiển thị thực tế trên sàn thương mại điện tử và đồng bộ về Radar theo thời gian thực.
+3. **Canh Giá Tự Động 24/7 & Báo Động Đa Tầng:** Tự động kiểm tra giá theo chu kỳ, phát còi cảnh báo Web Audio, Dynamic Island notification và Web Push / FCM ngay khi chạm giá mục tiêu.
+4. **Mua Sắm Tương Tác Với AI Bé Ping:** Chatbot tư vấn chọn sản phẩm 4.9–5.0⭐ theo ngân sách, đọc phản hồi bằng giọng tiếng Việt 48kHz và hỗ trợ thử đồ AR / AI Try-On trực tiếp.
 
 ---
 
-## ✨ Tính Năng Nổi Bật
+## ✨ Tính Năng Cốt Lõi
 
-### 📡 1. Radar Quét Giá Thông Minh Đa Sàn 24/7
-- **Tự động nhận diện nền tảng**: Tách link sản phẩm từ Shopee (cả link dài và link rút gọn `vn.shp.ee`), TikTok Shop, Lazada.
-- **Trích xuất thông minh**: Lấy chính xác tên món, hình ảnh sắc nét từ CDN, giá niêm yết và phân loại biến thể (variant).
-- **Radar trực quan hóa**: Giao diện vòng tròn radar xoay mượt mà chuẩn phong cách Apple Glassmorphism kèm nhịp tim đập (Radar pulse).
+### 📊 1. Soi Đáy Giá 90 Ngày & Cảnh Báo Sale Ảo
+- Tự động phân giải link dài và link rút gọn đa sàn, giữ chính xác biến thể (`vModelId`) và danh sách ảnh sản phẩm (`image_ids`, `images[]`).
+- Trả về 3 mốc tham chiếu **90 ngày** (`min90dPrice`, `median90dPrice`, `max90dPrice`), biểu đồ lịch sử giá và cờ cảnh báo `isFakeSale`.
+- Giữ trung thực giá niêm yết thực tế khi chưa xác minh được voucher live (`voucherPending: true`).
 
-### 🚨 2. Hệ Thống Cảnh Báo Sập Giá Đa Tầng (Multi-Tier Alarm)
-- **Web Audio Siren Synthesizer**: Trình tổng hợp âm thanh còi hú khẩn cấp đa dải tần (550Hz – 1250Hz) kết hợp chuông Ping điện tử, không cần file mp3 ngoài.
-- **Dynamic Island Banner (iOS UI)**: Thông báo trôi mượt mà từ đỉnh màn hình xuống với chi tiết mức giảm, số tiền tiết kiệm và nút *"Chốt Đơn Ngay"*.
-- **W3C Background Web Push**: Bắn thông báo đẩy về thiết bị qua Service Worker, có khả năng **đánh thức màn hình điện thoại và rung thiết bị (Haptic Vibration)** ngay cả khi người dùng đã đóng trình duyệt.
+### 🧩 2. Chrome Extension Auto Worker (Manifest V3)
+- Tiện ích mở rộng (`Dealping_Extension/`) tự động kết nối giữa tab sàn TMĐT và Web App (`dealpingapp.com` / `localhost`).
+- Bắt đúng **Giá Sau Voucher**, biến thể và danh sách ảnh sản phẩm theo phiên người dùng, đẩy về `/api/worker/sync-extension`.
 
-### 🫧 3. Cơ Chế Gamification & Giới Hạn Ô Theo Dõi
-- **Mở khóa Slot #2**: Người dùng trải nghiệm mini-game bắn nổ đủ **10 bong bóng deal trôi nổi** xung quanh radar để mở thêm ô theo dõi thứ 2.
-- **Tối ưu tài nguyên server**: Giới hạn slot linh hoạt, ngăn chặn spam crawler và đảm bảo tần suất kiểm tra giá luôn ở mức cao nhất.
+### 🤖 3. Trợ Lý AI Bé Ping (Chatbot & Giọng Nói Tiếng Việt 48kHz)
+- **Tư vấn 3 bước (`POST /api/ai/chat`):** Xác định nhu cầu → ngân sách → lọc sản phẩm thời trang 4.9–5.0⭐ từ Catalog PostgreSQL và gợi ý trực tiếp.
+- **Giọng nói AI tự nhiên (`POST /api/ai/tts`):** Tổng hợp audio tiếng Việt 48kHz qua HuggingFace `VieNeu-TTS-v3-Turbo` (`@gradio/client`), tự động dự phòng `Edge-TTS SSML` (`vi-VN-HoaiMyNeural`) khi Space quá tải.
 
-### 📊 4. Lịch Sử Giá & Khuyến Nghị Mua Sắm Thông Minh
-- Tự động ghi nhận biểu đồ giá theo từng mốc thời gian (`PriceHistory`).
-- Đưa ra lời khuyên độc quyền: *"Giá đã chạm đáy mục tiêu, nên mua ngay kẻo lỡ!"* hoặc *"Chưa đạt giá hời, nên tiếp tục chờ đợt Flash Sale"*.
+### 👕 4. AI Virtual Try-On & AR Thử Đồ Trực Tiếp
+- **AI Try-On (`POST /api/ar/try-on`):** Nhận ảnh người dùng và ảnh trang phục từ sàn qua `gemini-2.5-flash-image` (`responseModalities: ["IMAGE", "TEXT"]`) hoặc fallback qua provider cấu hình.
+- **AR Camera Real-time & Cắt Nền Ảnh:** Tích hợp `@mediapipe/tasks-vision`, `@imgly/background-removal` và proxy ảnh chống CORS (`GET /api/proxy-image`).
+
+### 🚨 5. Radar Quét Giá 24/7 & Ví Hoàn Tiền
+- **Cảnh báo đa tầng:** `node-cron` kiểm tra giá định kỳ; kích hoạt còi Web Audio Synthesizer, banner in-app và background Push Notification (VAPID / Firebase).
+- **Đăng nhập Google & Cashback:** Xác thực Google qua Firebase Popup → JWT phiên backend (`/api/auth/verify-token`), gắn link Sub-ID và theo dõi đơn hoàn tiền (`/api/cashback/orders`).
 
 ---
 
 ## 🏗️ Kiến Trúc Hệ Thống
 
 ```mermaid
-flowchart TD
-    User([📱 Người Dùng / Trình Duyệt / Điện Thoại]) -->|Dán Link & Đặt Target Price| Client[⚛️ DealPing Frontend - React 19]
-    Client -->|REST API / Token Push| Server[⚙️ DealPing Backend - Express.js]
-    
-    subgraph Backend Core Engine
-        Server --> LinkParser[🔗 Link Parser Service - Shopee/TikTok/Lazada]
-        Server --> Cron[⏱️ Background Cron Job Service]
-        Server --> DB[(🐘 PostgreSQL Database / Prisma ORM)]
-    end
-    
-    Cron -->|Kiểm tra định kỳ| ExtAPIs[🌐 E-Commerce Platforms]
-    Cron -->|Phát hiện sập giá| NotifService[🔔 Notification Engine]
-    
-    NotifService -->|Web Push Protocol / VAPID| ServiceWorker[⚡ Service Worker sw.js]
-    NotifService -->|Firebase Cloud Messaging| MobileDevices[📲 Thiết Bị Di Động]
-    ServiceWorker -->|Đánh thức máy & Còi hú| User
+flowchart LR
+    Web["⚛️ Dealping Web App<br/>React 19 · Vite · AR"]
+    Ext["🧩 Chrome Extension<br/>Manifest V3 Worker"]
+    Auth["🔐 Firebase Auth<br/>Google OAuth"]
+    API["⚙️ Dealping Backend<br/>Express · Cron · JWT"]
+    DB[("🐘 PostgreSQL<br/>Prisma ORM")]
+    Market["🛒 Marketplace APIs<br/>Price & 90d History"]
+    AI["🤖 AI & Voice Engines<br/>Gemini · VieNeu · Edge-TTS"]
+
+    Web -->|"Preview · Track · AI · Cashback"| API
+    Ext -->|"Sync Live Voucher & Variants"| API
+    Web <-->|"Popup Sign-In"| Auth
+    Auth -.->|"Verify idToken"| API
+    API -->|"Prisma Queries"| DB
+    API -->|"Price & 90d Stats"| Market
+    API -->|"Chat · TTS · Try-On"| AI
 ```
 
 ---
 
 ## 🗂️ Cấu Trúc Mã Nguồn
 
-```bash
+```text
 Dealping_FlashSale/
-├── Dealping_Backend/              # ⚙️ Node.js + Express.js API Server
-│   ├── prisma/
-│   │   └── schema.prisma          # Định nghĩa Database Models (User, TrackingItem, Notification)
+├── Dealping_Backend/              # Node.js + Express REST API & Cron Worker
+│   ├── prisma/                    # Prisma schema & SQL migrations
+│   ├── scripts/                   # Catalog seeding & utility scripts
 │   ├── src/
-│   │   ├── config/                # Prisma client, Firebase, VAPID WebPush config
-│   │   ├── controllers/           # trackingItems, notification, user controllers
-│   │   ├── routes/                # Express REST API endpoints
-│   │   ├── services/              # cronService, notificationService, linkParser, trackingItems
-│   │   ├── middlewares/           # Error handler & input validator
-│   │   ├── app.js                 # Express Application
-│   │   └── server.js              # Server entry point
-│   ├── Dockerfile                 # Container hóa Backend
+│   │   ├── config/                # Prisma, Firebase Admin & WebPush config
+│   │   ├── controllers/           # Auth, tracking, notifications, user handlers
+│   │   ├── middlewares/           # JWT auth guard & error handling
+│   │   ├── routes/                # Express routers (/api/*)
+│   │   ├── services/              # Price, AI chat, TTS, AR Try-On, cashback, cron
+│   │   ├── utils/                 # SSRF protection, Gradio client & helpers
+│   │   ├── app.js                 # Express application setup
+│   │   └── server.js              # Server & cron entrypoint
+│   ├── tests/                     # Automated unit & route tests (node --test)
+│   ├── .env.example               # Mẫu biến môi trường (không chứa secret thật)
+│   ├── Dockerfile                 # Container build cho production
 │   └── package.json
 │
-├── Dealping_Frontend/             # 📱 React 19 + TypeScript + Vite UI
-│   ├── public/
-│   │   └── sw.js                  # Background Web Push Service Worker
+├── Dealping_Frontend/             # React 19 + TypeScript + Vite 8 + TailwindCSS 4
+│   ├── android/                   # Dự án Android đóng gói bằng Capacitor
+│   ├── public/                    # Service Worker (sw.js) & WASM assets
 │   ├── src/
-│   │   ├── App.tsx                # Radar Engine, Web Audio Synthesizer, Glassmorphism UI
-│   │   ├── main.tsx               # React DOM Entry
-│   │   └── index.css              # Custom Animations, Dark Theme & Glass tokens
-│   ├── capacitor.config.ts        # Cấu hình đóng gói ứng dụng di động iOS/Android
-│   ├── vite.config.ts             # Vite build & PWA setup
+│   │   ├── components/            # Radar UI, Mascot Bé Ping, AR Modal, Cashback Modal
+│   │   ├── hooks/                 # State tracking slots, chart & price alarm
+│   │   └── services/              # API client, Firebase Web Auth, TTS audio player
+│   ├── capacitor.config.ts
 │   └── package.json
 │
-├── vercel.json                    # Cấu hình triển khai Vercel
-├── netlify.toml                   # Cấu hình triển khai Netlify
-└── package.json                   # Root package quản lý song song Frontend & Backend
+├── Dealping_Extension/            # Chrome Extension Manifest V3 (Bridge & Auto Worker)
+│   ├── manifest.json
+│   ├── background.js
+│   ├── content.js
+│   ├── webapp_bridge.js
+│   ├── page_interceptor.js
+│   └── popup.html / popup.js
+│
+├── netlify.toml / vercel.json     # Cấu hình deploy Frontend
+└── package.json                   # Script chạy đồng thời Frontend & Backend
 ```
 
 ---
 
-## 💻 Tech Stack & Công Nghệ Sử Dụng
+## 💻 Tech Stack
 
-| Tầng | Công Nghệ / Thư Viện | Mục Đích Sử Dụng |
-| :--- | :--- | :--- |
-| **Frontend** | **React 19, TypeScript, Vite 8** | Giao diện hiệu năng cao, phản hồi tức thì dưới 16ms |
-| **Styling** | **TailwindCSS 4, Glassmorphism** | Giao diện chuẩn iOS Dark Mode, hiệu ứng viền phát sáng |
-| **Audio** | **Web Audio API (Synthesizer)** | Tạo âm còi hụ khẩn cấp thời gian thực không cần tải file MP3 |
-| **Backend** | **Node.js 20, Express.js** | Xử lý RESTful APIs, link parser & cron job rà soát giá |
-| **Database** | **PostgreSQL, Prisma ORM** | Quản lý bảng dữ liệu người dùng, tracking slot & lịch sử giá |
-| **Push Notif** | **Web-Push (VAPID W3C) + Firebase** | Đánh thức màn hình điện thoại và gửi thông báo khi sập giá |
-| **Cron Job** | **Node-cron Engine** | Tự động quét và đối chiếu giá sàn định kỳ |
-| **Mobile** | **Capacitor** | Hỗ trợ chuyển đổi Web App sang Android APK / iOS IPA |
+| Tầng | Công Nghệ Chính |
+| :--- | :--- |
+| **Frontend & Mobile** | React 19, TypeScript 5, Vite 8, TailwindCSS 4, Framer Motion, Recharts, Capacitor 8 |
+| **AR & Thị giác máy tính** | `@mediapipe/tasks-vision`, `@imgly/background-removal`, Canvas Image Proxy |
+| **Backend & Scheduler** | Node.js 20, Express 4, `node-cron`, JWT, `nodemailer`, `web-push` (VAPID) |
+| **Database & Auth** | PostgreSQL (Supabase), Prisma ORM 5, Firebase Auth & Firebase Admin SDK |
+| **AI & Giọng nói** | Google Gemini API (Chat & Image Try-On), `@gradio/client` (`VieNeu-TTS-v3-Turbo`), `node-edge-tts` |
+| **Extension** | Chrome Extensions Manifest V3 (`service_worker`, `MAIN` world bridge, DOM observer) |
 
 ---
 
-## ⚡ Hướng Dẫn Cài Đặt & Vận Hành
+## ⚡ Cài Đặt & Chạy Local
 
-### 1. Yêu Cầu Tiên Quyết
-- **Node.js**: >= 18.x (khuyên dùng Node 20 LTS)
-- **PostgreSQL**: Local instance hoặc cloud database (Neon, Supabase, Railway)
-- **npm** hoặc **yarn**
+### 1. Yêu cầu hệ thống
+- **Node.js** `>= 20.x`
+- **PostgreSQL** (local hoặc managed cloud như Supabase / Neon)
 
-### 2. Clone Dự Án
+### 2. Clone & Cài Đặt Packages
 ```bash
 git clone https://github.com/Heartbreaker1506/Dealping_FlashSale.git
 cd Dealping_FlashSale
-```
-
-### 3. Cài Đặt Dependencies Cho Cả Hai Phía
-```bash
-# Cài đặt toàn bộ packages ở cả root, Backend và Frontend
 npm run install:all
 ```
 
-### 4. Thiết Lập Biến Môi Trường (.env)
+### 3. Cấu Hình Biến Môi Trường (`.env`)
+> Không commit các file `.env`, key dịch vụ (`firebase-admin-key.json`) hoặc thông tin xác thực thật lên Git. Sử dụng file mẫu [`Dealping_Backend/.env.example`](Dealping_Backend/.env.example) để điền thông số cục bộ của bạn.
 
-#### 🔹 Cấu hình Backend (`Dealping_Backend/.env`):
+#### Backend (`Dealping_Backend/.env`)
 ```env
 PORT=3000
-NODE_ENV=development
-DATABASE_URL="postgresql://username:password@localhost:5432/dealping_db?schema=public"
-FRONTEND_URL="http://localhost:5173"
+DATABASE_URL="postgresql://<user>:<password>@<host>:5432/<db_name>"
+DIRECT_URL="postgresql://<user>:<password>@<host>:5432/<db_name>"
+JWT_SECRET="<your-jwt-secret>"
 
-# Web Push VAPID Keys (Tạo bằng lệnh: npx web-push generate-vapid-keys)
-VAPID_PUBLIC_KEY="your-vapid-public-key"
-VAPID_PRIVATE_KEY="your-vapid-private-key"
-VAPID_SUBJECT="mailto:support@dealping.com"
+# AI & Voice (tùy chọn bổ sung token/key riêng)
+GEMINI_API_KEY="<your-gemini-api-key>"
+GEMINI_MODEL="gemini-3-flash-preview"
+GEMINI_AR_MODEL="gemini-2.5-flash-image"
+TTS_PROVIDER="auto"
+VIENEU_TTS_VOICE="Ngọc Huyền"
+HF_TOKEN="<optional-huggingface-read-token>"
+
+# Firebase Admin SDK & Web Push VAPID
+FIREBASE_PROJECT_ID="<your-firebase-project-id>"
+FIREBASE_CLIENT_EMAIL="<your-firebase-client-email>"
+FIREBASE_PRIVATE_KEY="<your-firebase-private-key>"
+VAPID_PUBLIC_KEY="<your-vapid-public-key>"
+VAPID_PRIVATE_KEY="<your-vapid-private-key>"
+VAPID_SUBJECT="mailto:support@example.com"
 ```
 
-#### 🔹 Cấu hình Frontend (`Dealping_Frontend/.env`):
+#### Frontend (`Dealping_Frontend/.env`)
 ```env
-VITE_API_BASE_URL="http://localhost:3000"
+VITE_API_URL="http://localhost:3000"
+
+# Firebase Web SDK (chỉ dùng cho nút Đăng nhập Google phía Client)
+VITE_FIREBASE_API_KEY="<your-firebase-web-api-key>"
+VITE_FIREBASE_AUTH_DOMAIN="<your-project>.firebaseapp.com"
+VITE_FIREBASE_PROJECT_ID="<your-firebase-project-id>"
 ```
 
-### 5. Chạy Migration Database
+### 4. Đồng Bộ Database & Chạy Hệ Thống
 ```bash
+# Đồng bộ Prisma schema
 cd Dealping_Backend
 npx prisma db push
 npx prisma generate
-cd ..
-```
 
-### 6. Khởi Động Dự Án (Concurrent Dev Mode)
-Từ thư mục gốc dự án:
-```bash
+# Chạy kiểm thử tự động Backend
+npm test
+cd ..
+
+# Khởi chạy đồng thời Frontend (:5173) & Backend (:3000)
 npm run dev
 ```
-- 🌐 **Frontend**: Mở trình duyệt tại [http://localhost:5173](http://localhost:5173)
-- ⚙️ **Backend**: Chạy tại [http://localhost:3000](http://localhost:3000)
+
+### 5. Cài Đặt Chrome Extension (Tùy Chọn)
+1. Mở Chrome tại `chrome://extensions` và bật **Developer mode**.
+2. Chọn **Load unpacked** → trỏ tới thư mục `Dealping_Extension/`.
+3. Mở popup extension để kiểm tra kết nối tới Backend (`/health`).
 
 ---
 
-## 📡 API Endpoints
+## 📡 API Endpoints Chính
 
-### 🛒 Quản Lý Tracking Items
-| Method | Endpoint | Mô Tả |
+| Nhóm | Method & Endpoint | Chức Năng |
 | :--- | :--- | :--- |
-| `POST` | `/api/tracking-items` | Tạo sản phẩm theo dõi giá mới (tối đa 2 slot/user) |
-| `GET` | `/api/tracking-items?userId=...` | Lấy danh sách sản phẩm đang theo dõi của user |
-| `GET` | `/api/tracking-items/:id` | Xem chi tiết 1 sản phẩm |
-| `PATCH` | `/api/tracking-items/:id/target-price` | Cập nhật lại giá mục tiêu |
-| `POST` | `/api/tracking-items/:id/simulate-drop` | Kích hoạt kịch bản sập giá giả lập (Test còi & Push) |
-| `DELETE` | `/api/tracking-items/:id` | Hủy theo dõi sản phẩm |
-
-### 🔔 Quản Lý Thông Báo & Thiết Bị
-| Method | Endpoint | Mô Tả |
-| :--- | :--- | :--- |
-| `POST` | `/api/notifications/register-token` | Đăng ký Web Push Subscription / FCM Device Token |
-| `GET` | `/api/notifications?userId=...` | Lấy danh sách thông báo in-app |
-| `PATCH` | `/api/notifications/:id/read` | Đánh dấu đã đọc thông báo |
-| `POST` | `/api/notifications/test-price-drop` | Bắn thử nghiệm thông báo sập giá về điện thoại |
+| **Health** | `GET /health` | Kiểm tra trạng thái sống & uptime server |
+| **Tracking** | `POST /api/tracking-items/preview` | Soi giá niêm yết, đáy 90 ngày, cảnh báo sale ảo & ảnh sản phẩm |
+| **Tracking** | `GET /api/tracking-items/live-voucher/:itemId` | Poll giá sau voucher do Extension cập nhật |
+| **Tracking** | `GET / POST / DELETE /api/tracking-items` | Quản lý danh sách theo dõi & giả lập sập giá |
+| **AI & AR** | `POST /api/ai/chat` | Chatbot Bé Ping tư vấn 3 bước theo Catalog 4.9–5.0⭐ |
+| **AI & AR** | `POST /api/ai/tts` | Tổng hợp giọng nói AI tiếng Việt (`audio/wav` hoặc `.mp3`) |
+| **AI & AR** | `POST /api/ar/try-on` | Ghép ảnh mặc thử trang phục bằng AI |
+| **AI & AR** | `GET /api/proxy-image?url=...` | Proxy ảnh CDN có bảo vệ SSRF & header CORS cho Canvas AR |
+| **Auth & Cashback** | `POST /api/auth/verify-token` | Xác thực Firebase `idToken` & cấp JWT phiên đăng nhập |
+| **Auth & Cashback** | `GET / POST /api/cashback/orders` | Quản lý lịch sử đơn hoàn tiền của người dùng |
+| **Extension Worker** | `POST /api/worker/sync-extension` | Đồng bộ giá sau voucher, phân loại & ảnh từ Chrome Extension |
 
 ---
 
-## 🚀 Triển Khai (Deployment)
+## 🚀 Triển Khai
 
-- **Frontend**: Triển khai dễ dàng chỉ với 1 click lên **Vercel** hoặc **Netlify** (đã có sẵn file cấu hình `vercel.json` & `netlify.toml`).
-- **Backend**: Triển khai lên **Railway**, **Render** hoặc chạy Docker qua `Dockerfile` có sẵn trong thư mục `Dealping_Backend`.
+- **Frontend:** Triển khai qua **Vercel** (`vercel.json`) hoặc **Netlify** (`netlify.toml`).
+- **Backend:** Triển khai qua **Render** hoặc container Docker (`Dealping_Backend/Dockerfile`).
+- **Database:** PostgreSQL quản lý trên **Supabase**.
 
 ---
 
-## 👥 Nhóm Tác Giả & Bản Quyền
+## 👥 Tác Giả & Bản Quyền
 
-- **Tác giả**: [Heartbreaker1506 (Trần Võ Anh Kiệt)](https://github.com/Heartbreaker1506)
-- **Đồ án**: EXE101 — Dự án Khởi Nghiệp Đổi Mới Sáng Tạo (FA26)
-- **Tổ chức**: Trường Đại học FPT
-- **Giấy phép**: Phát hành theo giấy phép [MIT License](LICENSE).
-
-<br/>
-
-<div align="center">
-
-**⭐ Hãy để lại 1 Star nếu bạn thấy dự án hữu ích hoặc truyền cảm hứng cho bạn! ⭐**
-
-</div>
+- **Nhóm phát triển:**
+  - [Nguyễn Minh Quân (`Heartbreaker1506`)](https://github.com/Heartbreaker1506)
+  - [Trần Võ Anh Kiệt (`tranvoanhkiet2607-eng`)](https://github.com/tranvoanhkiet2607-eng)
+- **Đồ án:** EXE101 (FPT University)
+- **Giấy phép:** [MIT License](LICENSE).
