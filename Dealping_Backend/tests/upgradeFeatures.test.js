@@ -252,6 +252,46 @@ test("/api/tracking-items/preview (previewTrackingItem) ưu tiên image_ids từ
   assert.ok(preview.images.length >= 2);
 });
 
+test("/preview giữ đúng giá niêm yết 494k khi voucherPending=true (không trừ ảo sellerComFinal thành 454k)", async (t) => {
+  const { requestWorkerLivePrice } = require("../src/routes/worker.routes");
+  assert.equal(typeof requestWorkerLivePrice, "function");
+
+  t.mock.method(axios, "get", async (url) => {
+    if (String(url).includes("product-data.php")) {
+      return {
+        data: {
+          productInfo: {
+            productName: "Áo Khoác Nam Kaki 2 Lớp",
+            price: 494000,
+            originalPrice: 590000,
+            imageUrl: "https://cf.shopee.vn/file/vn-11134207-real-494k",
+            isXtra: true,
+            sellerComFinal: 40000,
+          },
+        },
+      };
+    }
+    return { data: {} };
+  });
+
+  t.mock.method(shopeePriceService, "fetchBeeCost90dStats", async () => ({
+    min90dPrice: 449000,
+    median90dPrice: 494000,
+    max90dPrice: 590000,
+    isFakeSale: false,
+    priceHistory: { labels: ["7d trước", "Hôm nay"], price: [494000, 494000] },
+  }));
+
+  const preview = await trackingItemsService.previewTrackingItem(
+    "https://shopee.vn/Ao-Khoac-Nam-i.218394012.999888777"
+  );
+
+  assert.equal(preview.voucherPending, true);
+  assert.equal(preview.voucherPrice, null);
+  assert.equal(preview.currentPrice, 494000);
+  assert.equal(preview.price, 494000);
+});
+
 test("TTS Service: ưu tiên VieNeu-TTS-v3-Turbo (48kHz @gradio/client + HF_TOKEN), fallback Edge-TTS SSML khi quá tải", async (t) => {
   const ssmlBody = ttsService.buildVietnameseSsmlContent(
     "Áo thun 100% Cotton <Siêu Mát>, giá chỉ 149.000đ. Chốt ngay!"
@@ -369,28 +409,29 @@ test("TTS Service: ưu tiên VieNeu-TTS-v3-Turbo (48kHz @gradio/client + HF_TOKE
   assert.equal(formattedPronunciation, "Áo giá 149 nghìn giảm 20 phần trăm so với 90 ngày");
 });
 
-test("POST /api/ar/try-on & arTryOn.service: SSRF guard, @gradio/client miễn phí yisol/IDM-VTON -> Kwai-Kolors & fallback trả phí", async (t) => {
+test("POST /api/ar/try-on & arTryOn.service: SSRF guard, Gemini 2.5 Flash Image (IMAGE+TEXT) & fallback không treo 60s", async (t) => {
   await assert.rejects(
     () =>
       arTryOnService.prepareImageForVton("http://127.0.0.1:8080/secret.png", "personImage"),
     (err) => err.statusCode === 403
   );
 
+  const prevGemini = process.env.GEMINI_API_KEY;
   const prevFashn = process.env.FASHN_API_KEY;
   const prevRep = process.env.REPLICATE_API_TOKEN;
+  process.env.GEMINI_API_KEY = "test_gemini_ar_key";
   delete process.env.FASHN_API_KEY;
   delete process.env.REPLICATE_API_TOKEN;
 
-  const origLoadClient = arTryOnService.gradioRuntime.loadClient;
   t.after(() => {
-    arTryOnService.gradioRuntime.loadClient = origLoadClient;
+    if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGemini;
     if (prevFashn === undefined) delete process.env.FASHN_API_KEY;
     else process.env.FASHN_API_KEY = prevFashn;
     if (prevRep === undefined) delete process.env.REPLICATE_API_TOKEN;
     else process.env.REPLICATE_API_TOKEN = prevRep;
   });
 
-  // Mock Shopee CDN tải ảnh áo + mock @gradio/client không cần FASHN_API_KEY hay REPLICATE_API_TOKEN
   t.mock.method(axios, "get", async (url, config) => {
     if (String(url).includes("down-vn.img.susercontent.com")) {
       assert.equal(config.headers.Referer, "https://shopee.vn/");
@@ -402,35 +443,58 @@ test("POST /api/ar/try-on & arTryOn.service: SSRF guard, @gradio/client miễn p
     throw new Error(`Unexpected GET ${url}`);
   });
 
-  let idmAttempts = 0;
-  arTryOnService.gradioRuntime.loadClient = async () => ({
-    handle_file: (blob) => ({ mockedGradioFile: true, size: blob.size }),
-    Client: {
-      connect: async (spaceUrl) => ({
-        predict: async (endpoint, payload) => {
-          if (String(spaceUrl).includes("yisol-idm-vton")) {
-            idmAttempts++;
-            assert.equal(endpoint, "/tryon");
-            assert.equal(payload.length, 7);
-            assert.ok(payload[0]?.background?.mockedGradioFile);
-            assert.ok(payload[1]?.mockedGradioFile);
-            if (idmAttempts === 1) {
-              return { data: [{ url: "https://yisol-idm-vton.hf.space/file=/tmp/free_idm_ok.png" }] };
-            }
-            throw new Error("HF yisol/IDM-VTON queue full");
-          }
-          if (String(spaceUrl).includes("kwai-kolors")) {
-            assert.equal(endpoint, 2);
-            assert.equal(payload.length, 4);
-            return { data: [{ url: "https://kwai-kolors-kolors-virtual-try-on.hf.space/file=/tmp/free_kolors_ok.png" }] };
-          }
-          throw new Error(`Unexpected Space ${spaceUrl}`);
+  let geminiCalls = 0;
+  t.mock.method(axios, "post", async (url, payload) => {
+    const urlStr = String(url);
+    if (urlStr.includes("gemini-2.5-flash-image:generateContent")) {
+      geminiCalls++;
+      assert.ok(urlStr.includes("key=test_gemini_ar_key"));
+      assert.deepEqual(payload.generationConfig.responseModalities, ["IMAGE", "TEXT"]);
+      const parts = payload.contents?.[0]?.parts || [];
+      assert.equal(parts.length, 3);
+      assert.ok(parts[1]?.inlineData?.data);
+      assert.ok(parts[2]?.inlineData?.data);
+      if (geminiCalls === 1) {
+        return {
+          data: {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { text: "Fitted outfit" },
+                    {
+                      inlineData: {
+                        mimeType: "image/png",
+                        data: Buffer.from("MOCK-GEMINI-TRYON-PNG").toString("base64"),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        };
+      }
+      const err429 = new Error("Request failed with status code 429");
+      err429.response = {
+        status: 429,
+        data: { error: { message: "Quota exceeded" } },
+      };
+      throw err429;
+    }
+    if (urlStr.includes("api.replicate.com/v1/predictions")) {
+      return {
+        data: {
+          id: "rep-fallback-1",
+          status: "succeeded",
+          output: ["https://replicate.delivery/mock_fallback.png"],
         },
-      }),
-    },
+      };
+    }
+    throw new Error(`Unexpected POST ${url}`);
   });
 
-  // Lần 1: Gọi HTTP POST /api/ar/try-on qua Express (>130KB base64, KHÔNG có key trả phí) -> chạy yisol/IDM-VTON miễn phí
+  // Lần 1: Gọi HTTP POST /api/ar/try-on qua Express (>130KB base64) -> gọi gemini-2.5-flash-image trả về data:image/png;base64,...
   const largeBase64Payload = "A".repeat(140000);
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -449,19 +513,17 @@ test("POST /api/ar/try-on & arTryOn.service: SSRF guard, @gradio/client miễn p
   assert.equal(res.status, 200);
   const json = await res.json();
   assert.equal(json.success, true);
-  assert.equal(json.provider, "hf-idm-vton");
-  assert.equal(json.resultImageUrl, "https://yisol-idm-vton.hf.space/file=/tmp/free_idm_ok.png");
+  assert.equal(json.provider, "gemini");
+  assert.match(json.resultImageUrl, /^data:image\/png;base64,/);
 
-  // Lần 2: yisol/IDM-VTON quá tải -> tự động fallback miễn phí sang Kwai-Kolors/Kolors-Virtual-Try-On
-  const kolorsFallback = await arTryOnService.generateVirtualTryOn({
+  // Lần 2: Gemini 429 và có REPLICATE_API_TOKEN -> fallback nhanh sang Replicate (không đụng HuggingFace Space)
+  process.env.REPLICATE_API_TOKEN = "r8_test_fallback";
+  const repFallback = await arTryOnService.generateVirtualTryOn({
     personImage: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
     garmentImage: "https://down-vn.img.susercontent.com/file/vn-11134207-7ras8-md1ko4wd5qosc4",
   });
-  assert.equal(kolorsFallback.provider, "hf-kolors");
-  assert.equal(
-    kolorsFallback.resultImageUrl,
-    "https://kwai-kolors-kolors-virtual-try-on.hf.space/file=/tmp/free_kolors_ok.png"
-  );
+  assert.equal(repFallback.provider, "replicate");
+  assert.equal(repFallback.resultImageUrl, "https://replicate.delivery/mock_fallback.png");
 });
 
 test("Shopee scraper fallback (warifp_Shopee_Scrape + BeeCost): giữ nguyên giá 149000, trích xuất images[] và variants[]", async (t) => {

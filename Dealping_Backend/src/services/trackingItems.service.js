@@ -106,15 +106,13 @@ async function createTrackingItem({
       const priceInfo = await shopeePriceService.fetchCurrentPrice(itemId, shopId, resolvedUrl);
       if (!currentPrice && priceInfo.price > 0) currentPrice = priceInfo.price;
       if (!productName) productName = priceInfo.productName;
-      if (priceInfo.imageUrl) {
-        imageUrl = urlImageUrls[0] || priceInfo.imageUrl;
-        images = mergeImagesList(images, priceInfo.images, priceInfo.imageUrl);
+      if (!imageUrl && priceInfo.imageUrl) {
+        imageUrl = priceInfo.imageUrl;
       }
       variants = priceInfo.variants || [];
-      // Use actual voucher/commission data from API only — no guessing
-      if (priceInfo.isXtra && Number(priceInfo.sellerComFinal) > 0) {
-        const voucherDiscount = Math.floor(Number(priceInfo.sellerComFinal) / 10000) * 10000;
-        voucherPrice = voucherDiscount > 0 ? Number(priceInfo.price) - voucherDiscount : null;
+      // Chỉ dùng voucherPrice thực tế từ API/Extension, không tự suy đoán trừ từ sellerComFinal
+      if (priceInfo.voucherPrice && Number(priceInfo.voucherPrice) > 0) {
+        voucherPrice = Number(priceInfo.voucherPrice);
       }
       // Ưu tiên giá sau voucher từ máy trạm (Worker Extension DOM) nếu có trong RAM Cache (< 30 phút).
       // Đã xóa đoạn lấy dbCache.price cũ đè vào workerVoucher để trị dứt điểm bug bắt giá mồi cũ.
@@ -586,11 +584,12 @@ async function previewTrackingItem(urlParams, options = {}) {
         if (priceInfo && priceInfo.voucherPrice && Number(priceInfo.voucherPrice) > 0) {
           voucherPrice = Number(priceInfo.voucherPrice);
           currentPrice = voucherPrice;
-        } else if (priceInfo && priceInfo.isXtra && Number(priceInfo.sellerComFinal) > 0) {
-          const voucherDiscount = Math.floor(Number(priceInfo.sellerComFinal) / 10000) * 10000;
-          voucherPrice = voucherDiscount > 0 ? Number(priceInfo.price) - voucherDiscount : null;
+          voucherPending = false;
+        } else {
+          // Chưa xác minh được voucher live (voucherPending: true) -> giữ nguyên giá niêm yết thực tế, tuyệt đối không trừ ảo
+          voucherPrice = null;
+          voucherPending = Boolean(itemId);
         }
-        voucherPending = Boolean(itemId);
       }
     } else if (platform === "TIKTOK") {
       const priceInfo = await tiktokPriceService.fetchCurrentPrice(

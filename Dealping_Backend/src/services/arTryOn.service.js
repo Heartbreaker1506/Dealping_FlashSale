@@ -2,24 +2,19 @@ const crypto = require("node:crypto");
 const axios = require("axios");
 const ApiError = require("../utils/ApiError");
 const { isBlockedHost, resolveMarketplaceReferer } = require("../utils/networkSecurity");
-const {
-  gradioRuntime,
-  withTimeout,
-  connectGradioSpace,
-} = require("../utils/huggingFaceClient");
 
 const DEFAULT_REPLICATE_IDM_VTON_VERSION =
   process.env.REPLICATE_IDM_VTON_VERSION ||
   "0513734a452173b8173e907e3a59d19a36266e55b48528559432bd21c7d7e985";
 const DEFAULT_FASHN_MODEL_NAME = process.env.FASHN_MODEL_NAME || "tryon-v1.6";
-const HF_IDM_VTON_SPACE_URL = "https://yisol-idm-vton.hf.space";
-const HF_KOLORS_SPACE_URL = "https://kwai-kolors-kolors-virtual-try-on.hf.space";
+const DEFAULT_GEMINI_AR_MODEL = process.env.GEMINI_AR_MODEL || "gemini-2.5-flash-image";
+const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
 
 const MAX_TRYON_IMAGE_BYTES = 12 * 1024 * 1024;
 const TRYON_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_TRYON_CACHE_ITEMS = 25;
-const POLL_INTERVAL_MS = 1500;
-const MAX_POLL_WAIT_MS = 85000;
+const POLL_INTERVAL_MS = 1200;
+const MAX_POLL_WAIT_MS = 28000;
 
 const tryOnCache = new Map();
 const inFlightTryOn = new Map();
@@ -272,151 +267,172 @@ async function runViaReplicateIdmVton({
   throw new Error("Replicate IDM-VTON vượt quá thời gian chờ phản hồi");
 }
 
-async function dataUrlOrHttpToBlob(imageInput) {
+async function imageInputToInlineData(imageInput, fieldLabel = "image") {
   const raw = String(imageInput || "").trim();
   if (raw.startsWith("data:image/")) {
     const match = raw.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
     if (!match) {
-      throw new Error("Dữ liệu ảnh base64 không hợp lệ");
+      throw new ApiError(400, `${fieldLabel} base64 không hợp lệ`);
     }
-    const buf = Buffer.from(match[2], "base64");
-    return new Blob([buf], { type: match[1] });
+    return {
+      mimeType: match[1].toLowerCase() === "image/jpg" ? "image/jpeg" : match[1].toLowerCase(),
+      data: match[2].replace(/\s+/g, ""),
+    };
   }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(raw);
+  } catch {
+    throw new ApiError(400, `${fieldLabel} không phải URL hợp lệ`);
+  }
+  const hostLower = parsedUrl.hostname.toLowerCase();
   const res = await axios.get(raw, {
     responseType: "arraybuffer",
-    timeout: 12000,
+    timeout: 10000,
     maxContentLength: MAX_TRYON_IMAGE_BYTES,
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+      Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+      Referer: resolveMarketplaceReferer(hostLower),
+    },
   });
-  const mime = String(res.headers["content-type"] || "image/jpeg").split(";")[0].trim();
-  return new Blob([Buffer.from(res.data)], { type: mime });
+  const mimeType = String(res.headers?.["content-type"] || "image/jpeg")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (!mimeType.startsWith("image/")) {
+    throw new ApiError(415, `${fieldLabel} không trả về tệp ảnh hợp lệ`);
+  }
+  return {
+    mimeType: mimeType === "image/jpg" ? "image/jpeg" : mimeType,
+    data: Buffer.from(res.data).toString("base64"),
+  };
 }
 
-function extractGradioOutputImageUrl(outputItem, spaceBaseUrl) {
-  if (!outputItem) return null;
-  if (typeof outputItem === "string") {
-    return outputItem.startsWith("http") || outputItem.startsWith("data:")
-      ? outputItem
-      : `${spaceBaseUrl}/file=${outputItem.replace(/^\/+/, "")}`;
-  }
-  if (typeof outputItem === "object") {
-    if (outputItem.url && String(outputItem.url).startsWith("http")) {
-      return outputItem.url;
-    }
-    if (outputItem.path) {
-      return `${spaceBaseUrl}/file=${String(outputItem.path).replace(/^\/+/, "")}`;
-    }
-  }
-  return null;
+function buildGeminiTryOnPrompt({ garmentDescription = "", category = "tops" } = {}) {
+  const normalizedCat = normalizeCategoryForFashn(category);
+  const categoryLabel =
+    normalizedCat === "bottoms"
+      ? "bottoms/pants/skirt"
+      : normalizedCat === "one-pieces"
+        ? "dress/one-piece outfit"
+        : "top/shirt/jacket";
+  const itemDesc = String(garmentDescription || "fashion garment").trim();
+  return [
+    "Virtual try-on image editing task.",
+    "Image 1 is the target person photo. Image 2 is the reference clothing item from Shopee.",
+    `Dress the person in Image 1 with the exact ${categoryLabel} (${itemDesc}) from Image 2.`,
+    "Preserve the exact color, pattern, texture, sleeves, neckline, and cut of the garment from Image 2 so it fits naturally and smoothly onto the person's body posture and proportions.",
+    "Keep the person's face, hair, skin tone, pose, hands, lighting, and background from Image 1 unchanged. Output a clean photorealistic image only without watermarks or extra text.",
+  ].join(" ");
 }
 
 /**
- * Miễn phí 100% qua @gradio/client -> HuggingFace Space yisol/IDM-VTON (/tryon)
+ * Ghép đồ nhanh qua Gemini Multimodal Image Generation (gemini-2.5-flash-image)
+ * responseModalities: ["IMAGE", "TEXT"] truyền inlineData cả ảnh người + ảnh áo Shopee
  */
-async function runViaHuggingFaceIdmVton({
+async function runViaGeminiImage({
   personImage,
   garmentImage,
   garmentDescription,
+  category,
 }) {
-  const [personBlob, garmentBlob] = await Promise.all([
-    dataUrlOrHttpToBlob(personImage),
-    dataUrlOrHttpToBlob(garmentImage),
+  const apiKey = (process.env.GEMINI_AR_API_KEY || process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY chưa được cấu hình");
+  }
+
+  const [personInline, garmentInline] = await Promise.all([
+    imageInputToInlineData(personImage, "personImage"),
+    imageInputToInlineData(garmentImage, "garmentImage"),
   ]);
 
-  const { app, handle_file } = await connectGradioSpace(HF_IDM_VTON_SPACE_URL, {
-    timeoutMs: 20000,
-    label: "yisol/IDM-VTON",
-  });
+  const modelName = (process.env.GEMINI_AR_MODEL || DEFAULT_GEMINI_AR_MODEL).trim();
+  const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const result = await withTimeout(
-    app.predict("/tryon", [
+  let response;
+  try {
+    response = await axios.post(
+      endpoint,
       {
-        background: handle_file(personBlob),
-        layers: [],
-        composite: null,
+        contents: [
+          {
+            parts: [
+              { text: buildGeminiTryOnPrompt({ garmentDescription, category }) },
+              { inlineData: personInline },
+              { inlineData: garmentInline },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ["IMAGE", "TEXT"],
+        },
       },
-      handle_file(garmentBlob),
-      garmentDescription || "Fashion garment top",
-      true,
-      true,
-      30,
-      42,
-    ]),
-    MAX_POLL_WAIT_MS,
-    "HuggingFace yisol/IDM-VTON"
-  );
-
-  const outUrl = extractGradioOutputImageUrl(result?.data?.[0], HF_IDM_VTON_SPACE_URL);
-  if (!outUrl) {
-    throw new Error("HuggingFace yisol/IDM-VTON không trả về URL ảnh kết quả");
+      {
+        headers: { "Content-Type": "application/json" },
+        timeout: 22000,
+      }
+    );
+  } catch (err) {
+    const status = err.response?.status;
+    const apiMsg = err.response?.data?.error?.message || err.message;
+    if (status === 429) {
+      throw new Error(
+        `Gemini ${modelName} hết quota hoặc cần bật Billing để sinh ảnh (429): ${String(apiMsg).split("\n")[0]}`
+      );
+    }
+    throw new Error(`Gemini ${modelName} lỗi (${status || "ERR"}): ${apiMsg}`);
   }
-  return {
-    resultImageUrl: outUrl,
-    predictionId: "hf-idm-vton",
-    provider: "hf-idm-vton",
-  };
-}
 
-/**
- * Miễn phí dự phòng qua @gradio/client -> HuggingFace Space Kwai-Kolors/Kolors-Virtual-Try-On (fn_index 2)
- */
-async function runViaHuggingFaceKolors({ personImage, garmentImage }) {
-  const [personBlob, garmentBlob] = await Promise.all([
-    dataUrlOrHttpToBlob(personImage),
-    dataUrlOrHttpToBlob(garmentImage),
-  ]);
-
-  const { app, handle_file } = await connectGradioSpace(HF_KOLORS_SPACE_URL, {
-    timeoutMs: 20000,
-    label: "Kwai-Kolors",
-  });
-
-  const result = await withTimeout(
-    app.predict(2, [
-      handle_file(personBlob),
-      handle_file(garmentBlob),
-      0,
-      true,
-    ]),
-    MAX_POLL_WAIT_MS,
-    "HuggingFace Kwai-Kolors"
-  );
-
-  const outUrl = extractGradioOutputImageUrl(result?.data?.[0], HF_KOLORS_SPACE_URL);
-  if (!outUrl) {
-    const errDetail = result?.data?.[2] ? `: ${result.data[2]}` : "";
-    throw new Error(`HuggingFace Kwai-Kolors không trả về ảnh kết quả${errDetail}`);
+  const candidates = response.data?.candidates || [];
+  for (const cand of candidates) {
+    const parts = cand?.content?.parts || [];
+    for (const part of parts) {
+      const inline = part?.inlineData || part?.inline_data;
+      if (inline?.data) {
+        const mimeType = String(inline.mimeType || inline.mime_type || "image/png").toLowerCase();
+        return {
+          resultImageUrl: `data:${mimeType};base64,${inline.data}`,
+          predictionId: `gemini-${Date.now()}`,
+          provider: "gemini",
+        };
+      }
+    }
   }
-  return {
-    resultImageUrl: outUrl,
-    predictionId: "hf-kolors",
-    provider: "hf-kolors",
-  };
+
+  const blockReason =
+    response.data?.promptFeedback?.blockReason || candidates[0]?.finishReason || "NO_IMAGE";
+  throw new Error(`Gemini ${modelName} không trả về ảnh ghép (${blockReason})`);
 }
 
 function resolveProviderOrder(requestedProvider) {
   const reqP = String(requestedProvider || process.env.AR_TRYON_PROVIDER || "auto")
     .toLowerCase()
     .trim();
+  const hasGemini = Boolean(
+    (process.env.GEMINI_AR_API_KEY || process.env.GEMINI_API_KEY || "").trim()
+  );
   const hasFashn = Boolean((process.env.FASHN_API_KEY || "").trim());
   const hasReplicate = Boolean((process.env.REPLICATE_API_TOKEN || "").trim());
 
-  if (reqP === "hf-idm-vton" || reqP === "idm-vton") return ["hf-idm-vton"];
-  if (reqP === "hf-kolors" || reqP === "kolors") return ["hf-kolors"];
-  if (reqP === "huggingface" || reqP === "gradio" || reqP === "free") {
-    return ["hf-idm-vton", "hf-kolors"];
+  if (reqP === "gemini" || reqP === "gemini-image" || reqP === "gemini-2.5-flash-image") {
+    return hasGemini ? ["gemini"] : [];
   }
   if (reqP === "fashn") return hasFashn ? ["fashn"] : [];
   if (reqP === "replicate") return hasReplicate ? ["replicate"] : [];
 
-  // Mặc định ưu tiên miễn phí HuggingFace Spaces trước, sau đó mới fallback key trả phí nếu có
-  const order = ["hf-idm-vton", "hf-kolors"];
+  // Ưu tiên Gemini Image trước (bỏ HuggingFace Space treo 60s), fallback Fashn / Replicate nếu có key
+  const order = [];
+  if (hasGemini) order.push("gemini");
   if (hasFashn) order.push("fashn");
   if (hasReplicate) order.push("replicate");
   return order;
 }
 
 /**
- * Chạy AI Virtual Try-On miễn phí qua @gradio/client (HuggingFace Spaces) hoặc Fashn.ai / Replicate với RAM cache
+ * Chạy AI Virtual Try-On qua Gemini 2.5 Flash Image (hoặc Fashn.ai / Replicate fallback) với RAM cache
  */
 async function generateVirtualTryOn({
   personImage,
@@ -435,7 +451,7 @@ async function generateVirtualTryOn({
   if (providerOrder.length === 0) {
     throw new ApiError(
       503,
-      "Provider AI Try-On được yêu cầu chưa được cấu hình key."
+      "Chưa cấu hình GEMINI_API_KEY (hoặc FASHN_API_KEY / REPLICATE_API_TOKEN) cho AI Try-On."
     );
   }
 
@@ -464,16 +480,12 @@ async function generateVirtualTryOn({
     for (const p of providerOrder) {
       try {
         let result;
-        if (p === "hf-idm-vton") {
-          result = await runViaHuggingFaceIdmVton({
+        if (p === "gemini") {
+          result = await runViaGeminiImage({
             personImage: preparedPerson,
             garmentImage: preparedGarment,
             garmentDescription,
-          });
-        } else if (p === "hf-kolors") {
-          result = await runViaHuggingFaceKolors({
-            personImage: preparedPerson,
-            garmentImage: preparedGarment,
+            category,
           });
         } else if (p === "fashn") {
           result = await runViaFashnAi({
@@ -512,7 +524,7 @@ async function generateVirtualTryOn({
 
     throw new ApiError(
       502,
-      `Không thể xử lý AI Try-On lúc này: ${lastError?.message || "HuggingFace Space đang bận hoặc quá tải"}`
+      `Không thể xử lý AI Try-On lúc này: ${lastError?.message || "Provider gặp sự cố hoặc hết quota"}`
     );
   })();
 
@@ -527,11 +539,11 @@ async function generateVirtualTryOn({
 module.exports = {
   generateVirtualTryOn,
   prepareImageForVton,
+  imageInputToInlineData,
+  buildGeminiTryOnPrompt,
   normalizeCategoryForFashn,
   normalizeCategoryForReplicate,
-  runViaHuggingFaceIdmVton,
-  runViaHuggingFaceKolors,
+  runViaGeminiImage,
   runViaFashnAi,
   runViaReplicateIdmVton,
-  gradioRuntime,
 };

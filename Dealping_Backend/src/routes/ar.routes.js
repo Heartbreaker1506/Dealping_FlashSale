@@ -7,7 +7,7 @@ const router = express.Router();
 /**
  * POST /api/ar/try-on
  * Cổng AI Virtual Try-On: nhận ảnh người tự chụp/upload + URL ảnh áo đơn
- * Đẩy qua Fashn.ai hoặc Replicate IDM-VTON và trả ảnh mặc thật về cho Frontend
+ * Gọi Gemini Image (gemini-2.5-flash-image, responseModalities: ["IMAGE", "TEXT"]) ghép áo nhanh (tùy chọn fallback Fashn.ai / Replicate nếu cấu hình)
  */
 router.post(
   "/try-on",
